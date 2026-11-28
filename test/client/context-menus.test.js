@@ -49,6 +49,16 @@ async function fixture(t, saved, preferences, matcherFactory = localMatcher) {
   return { window, doc: window.document, client, controller, sends, scratches };
 }
 
+function controlOutputTimers(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  return async (milliseconds = 0) => {
+    // Let mutation observers schedule their work before advancing the output timer.
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(milliseconds);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+}
+
 test("reference underlining defaults off and persists only a validated boolean preference", async (t) => {
   const { controller, doc, window } = await fixture(t);
   assert.equal(controller.preferences.underline, false);
@@ -1103,38 +1113,34 @@ test("temporary worker saturation retries unchanged output but terminal failures
   output.append(row);
   doc.body.append(output);
   const match = controller.match.bind(controller);
-  const timer = t.mock.method(window, "setTimeout");
-  const retryCount = () => timer.mock.calls.filter(call => call.arguments[1] === 25).length;
-  const { promise: retried, resolve: retryMatched } = Promise.withResolvers();
+  const advance = controlOutputTimers(t);
   let calls = 0;
   controller.match = async (text) => {
     if (++calls === 1) return Promise.reject(Object.assign(new Error("busy"), { code: "CONTEXT_MATCHER_BUSY" }));
-    const matches = await match(text);
-    retryMatched();
-    return matches;
+    return match(text);
   };
   controller.bindOutput(output, window);
-  await retried;
-  await new Promise(resolve => setImmediate(resolve));
+  await advance();
+  assert.equal(calls, 1);
+  await advance(24);
+  assert.equal(calls, 1, "a busy matcher must not retry early");
+  await advance(1);
   assert.equal(calls, 2);
   const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
   row.dispatchEvent(event);
   assert.equal(event.defaultPrevented, true);
   assert.equal(doc.querySelector("#context-menu-error").textContent, "");
   doc.querySelector("[role=menuitem]").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  const originalRetryCount = retryCount();
-  assert.equal(originalRetryCount, 1, "worker saturation waits for one retry timer");
-  const { promise: rejected, resolve: terminalMatch } = Promise.withResolvers();
   controller.match = () => {
     calls++;
-    terminalMatch();
     return Promise.reject(new Error("timed out"));
   };
   row.textContent = "#456";
-  await rejected;
-  await new Promise(resolve => setImmediate(resolve));
+  await advance();
   assert.equal(calls, 3);
-  assert.equal(retryCount(), originalRetryCount, "terminal worker failures must not schedule a retry");
+  assert.equal(doc.querySelector("#context-menu-error").textContent, "timed out");
+  await advance(25);
+  assert.equal(calls, 3, "terminal worker failures must not retry");
   const native = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
   row.dispatchEvent(native);
   assert.equal(native.defaultPrevented, false);
@@ -1168,17 +1174,19 @@ test("output menus wait for current matches on initial render and profile change
     return event.defaultPrevented;
   };
 
-  const started = Promise.withResolvers();
+  const advance = controlOutputTimers(t);
+  const calls = [];
   const pending = Promise.withResolvers();
   const match = controller.match.bind(controller);
   controller.match = async (text) => {
-    started.resolve();
+    calls.push(text);
     await pending.promise;
     return match(text);
   };
   controller.bindOutput(output, window);
   assert.equal(click(), false, "an unprocessed row keeps the native menu");
-  await started.promise;
+  await advance();
+  assert.deepEqual(calls, [row.textContent]);
   assert.equal(click(), false, "a pending worker match keeps the native menu");
   pending.resolve();
   await new Promise(resolve => setImmediate(resolve));
@@ -1208,31 +1216,26 @@ test("output matching ignores a stale profile failure and reports identical curr
   });
   doc.body.append(output);
 
-  const started = Promise.withResolvers();
+  const advance = controlOutputTimers(t);
   const outdated = Promise.withResolvers();
-  const completed = Promise.withResolvers();
-  const appended = Promise.withResolvers();
   const report = t.mock.method(controller, "report");
   const match = controller.match.bind(controller);
   const calls = [];
   controller.match = async (text) => {
     calls.push(text);
-    if (calls.length === 1) { started.resolve(); return outdated.promise; }
+    if (calls.length === 1) return outdated.promise;
     if (text === texts[0] || text === texts[1]) throw new Error("Current matcher failure");
-    const result = await match(text);
-    if (text === texts[2]) completed.resolve();
-    else appended.resolve();
-    return result;
+    return match(text);
   };
 
   controller.bindOutput(output, window);
-  await started.promise;
+  await advance();
+  assert.deepEqual(calls, [texts[0]]);
   controller.update({ override: true, profile: "staff" });
   assert.equal(controller.active().profile.id, "staff");
   // Reject before the scheduled row refresh so only the profile stamp has changed.
   outdated.reject(new Error("Outdated matcher failure"));
-  await completed.promise;
-  await new Promise((resolve) => setImmediate(resolve));
+  await advance();
   assert.deepEqual(calls, [texts[0], ...texts]);
   assert.deepEqual(report.mock.calls.map(({ arguments: args }) => args), [["Current matcher failure"]]);
   assert.equal(doc.querySelector("#context-menu-error").textContent, "Current matcher failure");
@@ -1245,8 +1248,7 @@ test("output matching ignores a stale profile failure and reports identical curr
   const fresh = doc.createElement("div");
   fresh.textContent = "Fresh #111";
   output.append(fresh);
-  await appended.promise;
-  await new Promise((resolve) => setImmediate(resolve));
+  await advance();
   assert.deepEqual(calls, [texts[0], ...texts, fresh.textContent]);
   assert.equal(report.mock.callCount(), 1);
 });
@@ -1263,24 +1265,25 @@ test("a match failure from a disposed output cannot report into its replacement"
     return { output, row };
   };
   const oldHost = host("Old #123");
-  const started = Promise.withResolvers();
+  const advance = controlOutputTimers(t);
   const pending = Promise.withResolvers();
-  const replacementMatched = Promise.withResolvers();
+  const calls = [];
   const match = controller.match.bind(controller);
   const report = t.mock.method(controller, "report");
   controller.match = async (text) => {
-    if (text === oldHost.row.textContent) { started.resolve(); return pending.promise; }
-    const result = await match(text);
-    replacementMatched.resolve();
-    return result;
+    calls.push(text);
+    if (text === oldHost.row.textContent) return pending.promise;
+    return match(text);
   };
   const dispose = controller.bindOutput(oldHost.output, window);
-  await started.promise;
+  await advance();
+  assert.deepEqual(calls, ["Old #123"]);
   dispose();
   oldHost.output.remove();
   const replacement = host("New #456");
   controller.bindOutput(replacement.output, window);
-  await replacementMatched.promise;
+  await advance();
+  assert.deepEqual(calls, ["Old #123", "New #456"]);
   pending.reject(new Error("Disposed matcher failure"));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(report.mock.callCount(), 0);
