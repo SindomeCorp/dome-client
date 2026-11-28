@@ -162,7 +162,15 @@ test("setupAutoComplete normalizes named user types for autocomplete endpoints",
   await dome.setupAutoComplete(window.document.querySelector("#input"), "player");
 
   assert.equal(requestedUrl, "/ac/p");
-  assert.equal(normalizeAutocompleteUserType("guest"), "o");
+  const aliases = {
+    " player ": "p", " JUSTICE ": "j", Agent: "a", CREATOR: "c", Watcher: "w", guest: "o",
+    custom: "custom", "  ": "p"
+  };
+  for (const [name, expected] of Object.entries(aliases)) {
+    assert.equal(normalizeAutocompleteUserType(name), expected);
+  }
+  assert.equal(normalizeAutocompleteUserType(), "p");
+  assert.equal(normalizeAutocompleteUserType(null), "p");
 });
 
 test("keyboard navigation and selection of suggestions", async () => {
@@ -235,4 +243,76 @@ test("autocomplete treats typed brackets and other regex punctuation as literal 
   assert.deepEqual(matches.map((item) => item.value), ["look.*"]);
   source({ term: "s.y" }, (found) => matches = found);
   assert.equal(matches.length, 0);
+});
+
+test("obsolete autocomplete fetches leave the current input and role hints alone", async (t) => {
+  const { window } = new JSDOM("<input>", { url: "https://example.com/" });
+  t.after(() => window.close());
+  const input = window.document.querySelector("input");
+  const client = { preferences: { broadSearch: false }, inputReader: input };
+  const log = { warn: t.mock.fn() };
+  const olderJson = Promise.withResolvers();
+  const oldLoad = Promise.withResolvers();
+  const fetchFn = t.mock.fn(async (path) => ({ json: async () => [path === "/ac/w" ? "watch" : "create"] }));
+  fetchFn.mock.mockImplementationOnce(async () => ({ json: () => olderJson.promise }));
+  const install = (fetchCommands) => setupAutoCompleteFeature({
+    client, doc: window.document, win: window, fetchFn: fetchCommands, log
+  });
+  install(fetchFn);
+  const older = client.setupAutoComplete(input, "player");
+  await client.setupAutoComplete(input, "creator");
+  olderJson.resolve(["obsolete"]);
+  await older;
+  assert.deepEqual(client.autoCommands.map(({ value }) => value), ["create"]);
+  assert.equal(window.document.querySelectorAll(".command-suggestions").length, 1);
+
+  install(() => oldLoad.promise);
+  const retired = client.setupAutoComplete(input, "player");
+  install(fetchFn);
+  await client.setupAutoComplete(input, "watcher");
+  oldLoad.reject(new Error("old role request failed"));
+  await retired;
+  assert.equal(log.warn.mock.callCount(), 0);
+  assert.deepEqual(client.autoCommands.map(({ value }) => value), ["watch"]);
+
+  install(async () => { throw new Error("current role request failed"); });
+  await client.setupAutoComplete(input, "watcher");
+  assert.match(log.warn.mock.calls[0].arguments[0], /current role request failed/);
+});
+
+test("command search can include help and preserves literal arguments for insertion", async (t) => {
+  const { window } = new JSDOM("<textarea></textarea>", { url: "https://example.com/" });
+  t.after(() => window.close());
+  const input = window.document.querySelector("textarea");
+  const client = { preferences: { broadSearch: true }, inputReader: input };
+  setupAutoCompleteFeature({
+    client, doc: window.document, win: window,
+    fetchFn: async () => ({ json: async () => ["  @read <page-name> | read the manual <page-name> | member access ", "  @where  "] })
+  });
+  await client.setupAutoComplete(input, "player");
+  const list = window.document.querySelector(".command-suggestions");
+  const type = (value) => {
+    input.value = value;
+    input.dispatchEvent(new window.Event("input"));
+  };
+  type("me");
+  assert.equal(list.style.display, "none", "two characters only match the beginning");
+  type("manual");
+  assert.equal(list.style.display, "block");
+  assert.equal(list.querySelector(".command-syntax i").textContent, "<page-name>");
+  assert.equal(list.querySelector(".command-instruction i").textContent, "<page-name>");
+  assert.equal(list.querySelector(".command-requires").textContent, "member access");
+  type("member");
+  const select = new window.MouseEvent("mousedown", { cancelable: true });
+  list.querySelector("li").dispatchEvent(select);
+  assert.equal(select.defaultPrevented, true);
+  assert.equal(input.value, "@read");
+  assert.equal(list.style.display, "none");
+
+  client.preferences.broadSearch = false;
+  await client.setupAutoComplete(input, "player");
+  type("manual");
+  assert.equal(window.document.querySelector(".command-suggestions").style.display, "none");
+  type("@wh");
+  assert.equal(window.document.querySelector(".command-suggestions li").textContent, "@where");
 });

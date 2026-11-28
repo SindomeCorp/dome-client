@@ -28,6 +28,109 @@ test("game-neutral default exposes only Channels and routes any anchored channel
   await expect(page.locator("#lineBuffer")).toContainText("before [+] stays main");
 });
 
+async function trackAutocompleteResponses(page) {
+  await page.addInitScript(() => {
+    const fetchCommands = window.fetch.bind(window);
+    window.completedAutocomplete = [];
+    window.fetch = async (resource, ...args) => {
+      const response = await fetchCommands(resource, ...args);
+      if (typeof resource !== "string" || !resource.startsWith("/ac/")) return response;
+      const json = response.json.bind(response);
+      response.json = async () => {
+        const value = await json();
+        window.setTimeout(() => window.completedAutocomplete.push(resource), 0);
+        return value;
+      };
+      return response;
+    };
+  });
+}
+
+test("real command hints keep the newest role when the old response arrives last", async ({ page }) => {
+  await trackAutocompleteResponses(page);
+  const older = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  await page.route("**/ac/p", async (route) => {
+    requested.resolve();
+    await older.promise;
+    await route.fulfill({ json: ["uxold | Old role hint"] });
+  });
+  await page.route("**/ac/c", (route) => route.fulfill({ json: ["uxcurrent <name> | Current role hint"] }));
+  const initial = await (await page.request.get("/fixture/state")).json();
+  await page.goto("/?entry=real");
+  await requested.promise;
+  await expect.poll(async () => (await (await page.request.get("/fixture/state")).json()).connections).toBeGreaterThan(initial.connections);
+  expect((await page.request.post("/fixture/data", {
+    data: { text: "#$# user user-type creator\r\n" }
+  })).ok()).toBe(true);
+
+  const input = page.locator("#inputBuffer");
+  const list = page.locator(".command-suggestions");
+  await expect.poll(() => page.evaluate(() => window.completedAutocomplete)).toEqual(["/ac/c"]);
+  await input.fill("ux");
+  await expect(list.locator("li")).toHaveCount(1);
+  await expect(list).toContainText("Current role hint");
+  await expect(list.locator(".command-syntax i")).toHaveText("<name>");
+  const inputBox = await input.boundingBox();
+  const listBox = await list.boundingBox();
+  expect(listBox.y + listBox.height).toBeLessThan(inputBox.y);
+  expect(Math.abs(listBox.x - inputBox.x)).toBeLessThan(2);
+  older.resolve();
+  await expect.poll(() => page.evaluate(() => window.completedAutocomplete)).toEqual(["/ac/c", "/ac/p"]);
+  await input.fill("");
+  await input.fill("ux");
+  await expect(list.locator("li")).toHaveCount(1);
+  await expect(list).toContainText("Current role hint");
+  await list.locator("li").click();
+  await expect(list).toBeHidden();
+  await expect(input).toHaveValue("uxcurrent");
+  expect((await (await page.request.get("/fixture/state")).json()).commands).toEqual(initial.commands);
+  await input.press("Enter");
+  await expect.poll(async () => (await (await page.request.get("/fixture/state")).json()).commands.slice(initial.commands.length))
+    .toEqual(["uxcurrent"]);
+});
+
+test("real command hints stay off when disabled during a refresh and load again on enable", async ({ page }) => {
+  await trackAutocompleteResponses(page);
+  const loading = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  let loadCount = 0;
+  await page.route("**/ac/p", async (route) => {
+    loadCount++;
+    if (loadCount === 1) {
+      requested.resolve();
+      await loading.promise;
+      await route.fulfill({ json: ["uxold | Obsolete preference hint"] });
+    } else {
+      await route.fulfill({ json: ["uxnew | New preference hint"] });
+    }
+  });
+  await page.goto("/?entry=real");
+  await requested.promise;
+  const options = page.locator("#button-client-options");
+  const close = page.locator("#button-client-options-close");
+  const hints = page.locator("#commands-option");
+  await options.click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await hints.getByRole("button", { name: "No", exact: true }).click();
+  await close.click();
+  loading.resolve();
+  await expect.poll(() => page.evaluate(() => window.completedAutocomplete)).toEqual(["/ac/p"]);
+  const input = page.locator("#inputBuffer");
+  const list = page.locator(".command-suggestions");
+  await input.fill("ux");
+  await expect(list).toHaveCount(0);
+
+  await options.click();
+  await hints.getByRole("button", { name: "Yes", exact: true }).click();
+  await close.click();
+  await expect.poll(() => page.evaluate(() => window.completedAutocomplete)).toEqual(["/ac/p", "/ac/p"]);
+  await input.fill("");
+  await input.fill("ux");
+  await expect(list.locator("li")).toHaveCount(1);
+  await expect(list).toContainText("New preference hint");
+});
+
 async function copyThroughNativeEvent(page, expected) {
   await expect.poll(async () => {
     await page.keyboard.press("Control+c");

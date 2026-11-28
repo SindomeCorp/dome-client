@@ -62,7 +62,24 @@ export function setupAutoCompleteFeature({
     );
   };
 
+  // Role and preference changes may reinstall this feature while a fetch is pending.
+  client.clearAutoComplete?.();
+  let requestGeneration = 0;
+  let suggestionInput;
+
+  const clearSuggestions = (inputBuffer) => {
+    if (typeof inputBuffer?.commandSuggestions === "function") {
+      inputBuffer.commandSuggestions("destroy");
+    }
+    client.autoCommands = [];
+  };
+
   client.autoCommands = [];
+  client.clearAutoComplete = () => {
+    requestGeneration++;
+    clearSuggestions(suggestionInput);
+    suggestionInput = undefined;
+  };
 
   client.setupAutoComplete = async (inputBuffer, userType) => {
     if (
@@ -72,15 +89,14 @@ export function setupAutoCompleteFeature({
       return;
     }
 
-    if (client.autoCommands.length > 0) {
-      if (typeof inputBuffer.commandSuggestions === "function") {
-        inputBuffer.commandSuggestions("destroy");
-      }
-    }
+    const generation = ++requestGeneration;
+    suggestionInput = inputBuffer;
+    if (client.autoCommands.length > 0) clearSuggestions(inputBuffer);
 
     try {
       const res = await fetchFn(`/ac/${normalizeAutocompleteUserType(userType)}`);
       const data = await res.json();
+      if (generation !== requestGeneration) return;
       client.autoCommands = data.reduce((out, line) => {
         let commandValue = line.trim();
         let commandSearch = commandValue;
@@ -198,7 +214,9 @@ export function setupAutoCompleteFeature({
         inputBuffer.commandSuggestions(options);
       }
     } catch (err) {
-      log.warn(`Failed to load autocomplete commands: ${err}`);
+      if (generation === requestGeneration) {
+        log.warn(`Failed to load autocomplete commands: ${err}`);
+      }
     }
   };
 }
