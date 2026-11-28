@@ -45,6 +45,7 @@ export function bindContextOutput({ controller, client, element, win }) {
   let menu;
   let restoreFocus;
   let savedSelection;
+  let savedSelectionRows;
   let selectionCache;
   let selectionController;
   let pointerSelection;
@@ -69,12 +70,16 @@ export function bindContextOutput({ controller, client, element, win }) {
     if (virtual && element.contains(virtual)) return virtual;
     return rows().find((row) => row === target || row.contains(target));
   }
+  // A live Range can move to a surviving ancestor when its original row is removed.
+  const selectionRowsPresent = (rows) => !rows || rows.every((row) => element.contains(row));
+
   function close(focus = false) {
     const selection = doc.getSelection();
     const range = focus ? savedSelection || (selection && !selection.isCollapsed && element.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null) : null;
     menu?.remove();
     menu = null;
     savedSelection = null;
+    savedSelectionRows = null;
     if (focus && restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
     if (range && range.startContainer.isConnected && range.endContainer.isConnected) { selection.removeAllRanges(); selection.addRange(range); }
   }
@@ -168,7 +173,7 @@ export function bindContextOutput({ controller, client, element, win }) {
   function schedule() {
     win.clearTimeout(timer);
     timer = win.setTimeout(warm, 0);
-    if (menu && !restoreFocus?.isConnected) close();
+    if (menu && (!restoreFocus?.isConnected || !selectionRowsPresent(savedSelectionRows))) close();
   }
   function selectionKey() {
     const selection = doc.getSelection();
@@ -177,7 +182,11 @@ export function bindContextOutput({ controller, client, element, win }) {
     if (!descriptor) return { key: JSON.stringify([controller.session, selection.toString()]), text: selection.toString() };
     const manager = client.outputWindows;
     const values = { panel: descriptor.panel, start: { id: descriptor.start.id, offset: descriptor.start.offset }, end: { id: descriptor.end.id, offset: descriptor.end.offset } };
-    return { key: JSON.stringify([controller.session, manager.history.epoch, manager.history.first, manager.routeState(), values]), descriptor: values };
+    return {
+      key: JSON.stringify([controller.session, manager.history.epoch, manager.history.first, manager.routeState(), values]),
+      descriptor: values,
+      rows: [descriptor.start.row, descriptor.end.row]
+    };
   }
   function prepareSelection() {
     const selected = selectionKey();
@@ -200,6 +209,7 @@ export function bindContextOutput({ controller, client, element, win }) {
   function show(items, context, position, groups) {
     close();
     savedSelection = context.selectionRange;
+    savedSelectionRows = context.selectionRows;
     restoreFocus = context.row || element;
     menu = doc.createElement("div");
     menu.className = "context-menu-popup";
@@ -226,6 +236,7 @@ export function bindContextOutput({ controller, client, element, win }) {
         button.textContent = item.label;
         button.addEventListener("click", () => {
           try {
+            if (!selectionRowsPresent(itemContext.selectionRows)) { close(); return; }
             if (item.choose) { item.choose(); return; }
             if (itemContext.row && !itemContext.row.isConnected) throw new Error("Output changed; open the menu again.");
             const result = controller.activate(item, itemContext);
@@ -260,13 +271,20 @@ export function bindContextOutput({ controller, client, element, win }) {
     const selection = doc.getSelection();
     if (selection && !selection.isCollapsed && !automaticSelection) {
       prepareSelection();
-      if (!selectionCache?.text || selectionCache.key !== selectionKey()?.key) return;
+      const selected = selectionKey();
+      if (!selectionCache?.text || selectionCache.key !== selected?.key) return;
       if (!keyboard && ![...selection.getRangeAt(0).getClientRects()].some((rect) => position.x >= rect.left && position.x <= rect.right && position.y >= rect.top && position.y <= rect.bottom)) return;
       const items = controller.active().profile.selectionActions.filter(available);
       if (!items.some((action) => action.action === "clipboard.copy")) return;
       event.preventDefault();
       event.stopPropagation();
-      show(items, { ...context, kind: "selection", text: selectionCache.text, selectionRange: selection.getRangeAt(0).cloneRange() }, position);
+      show(items, {
+        ...context,
+        kind: "selection",
+        text: selectionCache.text,
+        selectionRange: selection.getRangeAt(0).cloneRange(),
+        selectionRows: selected.rows
+      }, position);
       return;
     }
     const row = rowFor(event.target) || (keyboard ? rows()[0] : null);

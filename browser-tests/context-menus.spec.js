@@ -821,6 +821,53 @@ test("reference menus close after output pruning, Tab, or a click elsewhere", as
   expect(await page.evaluate(() => window.contextSent)).toEqual([]);
 });
 
+test("the real selected-output menu closes when a selected row is pruned", async ({ page }) => {
+  await page.context().addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { async writeText(text) { window.contextCopied = text; } }
+    });
+  });
+  const previous = (await fixtureState(page)).connections;
+  await page.goto("/?entry=real&pb=4");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(previous);
+  await expect(page.locator("#inputBuffer")).toBeFocused();
+  await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Player (Fallback)");
+  await socketFeed(page, "retiring selected row\r\nretained selected row\r\nthird retained row\r\n");
+  const output = page.locator("#lineBuffer");
+  const first = output.getByText("retiring selected row", { exact: true });
+  const second = output.getByText("retained selected row", { exact: true });
+  await expect(second).toBeVisible();
+  await first.evaluate((element) => {
+    element.focus();
+    const end = element.nextElementSibling.firstChild;
+    document.getSelection().setBaseAndExtent(element.firstChild, 0, end, end.length);
+  });
+  const menu = page.getByRole("menu", { name: "Selected output actions" });
+  const copy = menu.getByRole("menuitem", { name: "Copy selected text" });
+  await openSelection(page);
+  await expect(copy).toBeFocused();
+
+  await socketFeed(page, "fourth retained row\r\n");
+  await expect(output).toContainText("fourth retained row");
+  await expect(first).toBeVisible();
+  await expect(copy).toBeFocused();
+
+  await socketFeed(page, "fifth row prunes only the first selection endpoint\r\n");
+  await expect(first).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  expect(await page.evaluate(() => window.contextCopied)).toBeUndefined();
+
+  await second.evaluate((element) => {
+    element.focus();
+    document.getSelection().selectAllChildren(element);
+  });
+  await openSelection(page);
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("retained selected row");
+});
+
 test("context menus: keyboard actions work in secondary and detached output", async ({ page }) => {
   await start(page);
   await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, selected: ["team-chat"] }));

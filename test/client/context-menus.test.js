@@ -681,6 +681,35 @@ test("queued output pruning rejects a selection snapshot instead of copying inco
   assert.deepEqual(writes, ["second"]);
 });
 
+test("detaching one selected row blocks an already queued context-menu action", async (t) => {
+  const { createOutputApp } = await import("../../test-support/output-app.js");
+  const { client, doc, win, manager, feed } = await createOutputApp(t);
+  const writeText = t.mock.fn();
+  Object.defineProperty(win.navigator, "clipboard", { value: { writeText } });
+  const controller = setupContextMenus({ client, doc, win, matcherFactory: localMatcher });
+  t.after(() => controller.destroy());
+  await controller.ready;
+  await controller.reload(JSON.stringify(referenceContextMenus()));
+  await feed("retiring selection\nremaining selection\n");
+
+  const [first, second] = doc.querySelectorAll("#lineBuffer [data-output-id]");
+  doc.getSelection().setBaseAndExtent(first.firstChild, 0, second.firstChild, second.firstChild.length);
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  await manager.idle();
+  await new Promise((resolve) => setImmediate(resolve));
+  const menuKey = new win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  second.dispatchEvent(menuKey);
+  assert.equal(menuKey.defaultPrevented, true);
+  const copy = doc.querySelector("[role=menuitem]");
+  assert.equal(copy.textContent, "Copy selected text");
+
+  first.remove();
+  copy.click();
+  assert.equal(doc.querySelector("[role=menu]"), null);
+  copy.click();
+  assert.equal(writeText.mock.callCount(), 0);
+});
+
 test("legacy output parser also supports ANSI-aware keyboard context menus", async (t) => {
   const { setupOutputParser } = await import("../../src/client/features/terminal/output-buffer.js");
   const { window: win } = new JSDOM("<div id='lineBuffer' tabindex='0'></div>", { url: "https://example.com" });

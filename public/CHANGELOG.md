@@ -46,6 +46,7 @@ All notable changes to this project will be documented in this file.
 - Keep command hints on the current role and prevent an in-flight request from bringing hints back after they are disabled.
 - Keep open command hints aligned with the input when the window resizes or scrolls.
 - Disable command hints only when the URL sets `ac` to `no`.
+- Close selected-output context menus when part of their selection is removed from scrollback.
 
 ## 2026-11-27
 
