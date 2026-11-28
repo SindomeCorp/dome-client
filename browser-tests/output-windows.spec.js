@@ -888,6 +888,58 @@ test("the real Find Match case control reindexes matches and navigation wraps", 
   expect(errors).toEqual([]);
 });
 
+test("real Find reindexes retained output when the Secondary scope closes and history clears", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Player Filters/ }).click();
+  await page.getByLabel("Grid Output", { exact: true }).check();
+  await page.locator("#button-client-options-close").click();
+
+  const split = page.locator("#button-output-split");
+  const main = page.locator("#lineBuffer");
+  const secondary = page.locator("#secondaryBuffer");
+  const form = page.getByRole("search", { name: "Find in output" });
+  const query = form.getByRole("searchbox");
+  const scope = form.getByRole("combobox", { name: "In" });
+  const count = form.getByRole("status");
+  const next = form.getByRole("button", { name: "Next match" });
+  const feed = (text) => page.request.post("/fixture/data", { data: { text } });
+  await split.click();
+  await feed("needle main first\r\n[g] needle secondary first\r\nneedle main last\r\n[g] needle secondary last\r\n");
+  await expect(main).toContainText("needle main last");
+  await expect(secondary).toContainText("needle secondary last");
+  await page.locator("#button-output-find").click();
+  await query.fill("needle");
+  await scope.selectOption("secondary");
+  await expect(count).toHaveText("1 of 2");
+  await expect(secondary.locator("mark")).toHaveText("needle");
+  await expect(main.locator("mark")).toHaveCount(0);
+
+  await split.click();
+  await expect(form).toBeVisible();
+  await expect(scope).toHaveValue("all");
+  await expect(scope.locator("option[value=secondary]")).toBeDisabled();
+  await expect(count).toHaveText("1 of 4");
+  await next.click();
+  await expect(count).toHaveText("2 of 4");
+  await expect(main.getByRole("listitem").filter({ hasText: "needle secondary first" }).locator("mark")).toHaveText("needle");
+
+  await page.locator("#button-clear-buffer").click();
+  await expect(query).toHaveValue("needle");
+  await expect(count).toHaveText("No matches");
+  await expect(main.locator("mark")).toHaveCount(0);
+  await feed("ordinary after clear\r\nneedle new first\r\nneedle new last\r\n");
+  await expect(count).toHaveText("1 of 2");
+  await next.click();
+  await expect(count).toHaveText("2 of 2");
+  await expect(main.getByRole("listitem").filter({ hasText: "needle new last" }).locator("mark")).toHaveText("needle");
+});
+
 test("Find ignores an older snapshot while the next query debounces", async ({ page }) => {
   await page.evaluate(() => window.outputTest.feed("old needle\nnew replacement\n"));
   await page.locator("#button-output-find").click();
