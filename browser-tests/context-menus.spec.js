@@ -1715,6 +1715,10 @@ test("context menus: pointer positioning, keyboard chooser and native bypass sta
   await feed(page, "#123 #456.name\n");
   const multiple = page.locator("#lineBuffer [data-output-id]").last();
   await expect.poll(async () => { await multiple.focus(); await page.keyboard.press("Shift+F10"); return page.getByRole("menuitem", { name: "#456.name", exact: true }).count(); }).toBe(1);
+  const keyboardBounds = await page.getByRole("menu").boundingBox();
+  const targetBounds = await multiple.boundingBox();
+  expect(Math.abs(keyboardBounds.x - Math.max(0, Math.min(targetBounds.x, 420 - keyboardBounds.width)))).toBeLessThanOrEqual(1);
+  expect(Math.abs(keyboardBounds.y - Math.max(0, Math.min(targetBounds.y, 300 - keyboardBounds.height)))).toBeLessThanOrEqual(1);
   await expect(page.getByRole("menuitem")).toHaveText(["#123", "#456.name"]);
   await page.keyboard.press("End");
   await expect(page.getByRole("menuitem", { name: "#456.name", exact: true })).toBeFocused();

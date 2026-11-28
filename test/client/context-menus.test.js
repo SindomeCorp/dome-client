@@ -513,6 +513,8 @@ test("real output parser and menu events target ANSI spans, execute one command,
   await feed("#$# SDWC%%CONTEXT-PROFILE%%\"staff\"\n#12\u001b[31m3:look\u001b[0m plain\n");
   assert.equal(controller.active().profile.id, "staff");
   const row = doc.querySelector("[data-output-id]");
+  const observedClicks = [];
+  doc.addEventListener("contextmenu", (event) => observedClicks.push(event));
   let textNode = row.querySelector(".all-copy").firstChild;
   doc.caretPositionFromPoint = () => ({ offsetNode: textNode, offset: 0 });
   const originalRange = doc.createRange.bind(doc);
@@ -525,7 +527,9 @@ test("real output parser and menu events target ANSI spans, execute one command,
   await new Promise((resolve) => setTimeout(resolve, 30));
   row.dispatchEvent(new win.MouseEvent("pointerdown", { button: 2, bubbles: true }));
   doc.getSelection().selectAllChildren(textNode.parentElement);
-  assert.equal(contextClick().defaultPrevented, true);
+  const handled = contextClick();
+  assert.equal(handled.defaultPrevented, true);
+  assert.equal(observedClicks.includes(handled), false, "a handled reference click must stop bubbling");
   assert.deepEqual([...doc.querySelectorAll("[role=menuitem]")].map((item) => item.textContent), ["Copy to Clipboard", "List verb"]);
   assert.deepEqual(sends, []);
   doc.querySelector("[role=menuitem]").click();
@@ -559,6 +563,7 @@ test("real output parser and menu events target ANSI spans, execute one command,
   const blank = new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 });
   row.dispatchEvent(blank);
   assert.equal(blank.defaultPrevented, false);
+  assert.equal(observedClicks.includes(blank), true, "a native click must still bubble");
   const bypass = new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true, shiftKey: true });
   row.dispatchEvent(bypass);
   assert.equal(bypass.defaultPrevented, false);
@@ -597,11 +602,14 @@ test("switching profiles preserves prepared selected output for the first contex
   doc.getSelection().selectAllChildren(row);
   doc.dispatchEvent(new win.Event("selectionchange"));
   await new Promise((resolve) => setTimeout(resolve, 30));
+  const observedKeys = [];
+  doc.addEventListener("keydown", (event) => observedKeys.push(event));
   for (const profile of ["gm", "player", "gm"]) {
     controller.update({ override: true, profile });
     const event = new win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
     row.dispatchEvent(event);
     assert.equal(event.defaultPrevented, true, "profile switches must not discard already prepared selected text");
+    assert.equal(observedKeys.includes(event), false, "an opened selection menu consumes its shortcut");
     assert.deepEqual([...doc.querySelectorAll("[role=menuitem]")].map((item) => item.textContent), ["Copy selected text", "Open in Scratchpad"]);
     doc.querySelector("[role=menu]").dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   }
@@ -609,6 +617,7 @@ test("switching profiles preserves prepared selected output for the first contex
   const stale = new win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
   row.dispatchEvent(stale);
   assert.equal(stale.defaultPrevented, false, "a new session must prepare selection text again");
+  assert.equal(observedKeys.includes(stale), true, "a shortcut without a prepared selection still bubbles");
 });
 
 test("selected output uses Copy and Scratchpad rather than token command templates", async (t) => {
