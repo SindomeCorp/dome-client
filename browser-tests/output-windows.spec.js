@@ -181,12 +181,13 @@ test("real command hints use an exact URL opt-out and honor Search Command Help"
   const input = page.locator("#inputBuffer");
   const list = page.locator(".command-suggestions");
   await expect(list).toHaveCount(1);
+  await expect(list).toBeHidden();
   await input.fill("member");
   await expect(list.locator(".command-syntax")).toHaveText("@archive <record>");
   await expect(list.locator(".command-requires")).toHaveText("member access");
   await input.fill("unmatched");
   await expect(list).toBeHidden();
-  await expect(list.locator("li")).toHaveCount(0);
+  await expect(list).toBeEmpty();
 
   await page.locator("#button-client-options").click();
   await page.getByRole("tab", { name: "General", exact: true }).click();

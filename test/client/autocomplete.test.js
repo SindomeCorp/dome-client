@@ -286,10 +286,15 @@ test("command search can include help and preserves literal arguments for insert
   const client = { preferences: { broadSearch: true }, inputReader: input };
   setupAutoCompleteFeature({
     client, doc: window.document, win: window,
-    fetchFn: async () => ({ json: async () => ["  @read <page-name> | read the manual <page-name> | member access ", "  @where  "] })
+    fetchFn: async () => ({ json: async () => [
+      "  @read <page-name>  |  read the manual <page-name>  |  member access ",
+      "  @where  ",
+      "@report | Report the text Stryker was here |"
+    ] })
   });
   await client.setupAutoComplete(input, "player");
   const list = window.document.querySelector(".command-suggestions");
+  assert.equal(list.style.display, "none");
   const type = (value) => {
     input.value = value;
     input.dispatchEvent(new window.Event("input"));
@@ -298,8 +303,13 @@ test("command search can include help and preserves literal arguments for insert
   assert.equal(list.style.display, "none", "two characters only match the beginning");
   type("manual");
   assert.equal(list.style.display, "block");
-  assert.equal(list.querySelector(".command-syntax i").textContent, "<page-name>");
-  assert.equal(list.querySelector(".command-instruction i").textContent, "<page-name>");
+  assert.deepEqual([...list.childNodes].map((node) => node.nodeName), ["LI"]);
+  const syntax = list.querySelector(".command-syntax");
+  const instruction = list.querySelector(".command-instruction");
+  assert.equal(syntax.textContent, "@read <page-name>");
+  assert.equal(instruction.textContent, "read the manual <page-name>");
+  assert.equal(syntax.querySelector("i").textContent, "<page-name>");
+  assert.equal(instruction.querySelector("i").textContent, "<page-name>");
   assert.equal(list.querySelector(".command-requires").textContent, "member access");
   type("member");
   const select = new window.MouseEvent("mousedown", { cancelable: true });
@@ -308,10 +318,23 @@ test("command search can include help and preserves literal arguments for insert
   assert.equal(input.value, "@read");
   assert.equal(list.style.display, "none");
 
+  type("@repor");
+  const plainInstruction = list.querySelector(".command-instruction");
+  assert.equal(plainInstruction.textContent, "Report the text Stryker was here");
+  assert.equal(plainInstruction.children.length, 0);
+  assert.equal(list.querySelector(".command-requires"), null);
+  type("unmatched");
+  assert.equal(list.style.display, "none");
+  assert.equal(list.childNodes.length, 0);
+
   client.preferences.broadSearch = false;
   await client.setupAutoComplete(input, "player");
-  type("manual");
-  assert.equal(window.document.querySelector(".command-suggestions").style.display, "none");
+  const rebuilt = window.document.querySelector(".command-suggestions");
+  for (const term of ["manual", "member"]) {
+    type(term);
+    assert.equal(rebuilt.style.display, "none");
+    assert.equal(rebuilt.childNodes.length, 0);
+  }
   type("@wh");
   assert.equal(window.document.querySelector(".command-suggestions li").textContent, "@where");
 });
