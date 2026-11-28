@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { buildContextGroups } from "../../src/shared/context-menu-groups.js";
-import { validateContextMenus, compileContextRules, matchContextRules, interpolateCommand } from "../../src/shared/context-menus.js";
+import { validateContextMenus, compileContextRules, matchContextRules, interpolateCommand, parseCommandTemplate } from "../../src/shared/context-menus.js";
 
 async function config(id = "programmer") {
   return JSON.parse(await readFile(new URL("../../data/profiles/" + id + ".json", import.meta.url), "utf8"));
@@ -264,6 +264,44 @@ test("a profile can list exactly four distinct related contexts", () => {
     assert.match(error.cause?.message, /^template: expected/);
     return true;
   });
+});
+
+test("template parsing and expansion enforce separate single-line limits", () => {
+  const rule = { captures: { object: "object-id" } };
+  const literal = "x".repeat(2048);
+  assert.doesNotThrow(() => assert.deepEqual(parseCommandTemplate(literal, rule.captures), [{ literal }]));
+  const inputError = { message: "template: expected one nonempty command without control characters" };
+  for (const template of [null, ["look"], "", "  ", literal + "x", "look\u2029again"]) {
+    assert.throws(() => parseCommandTemplate(template, rule.captures), inputError);
+  }
+  const adjacent = parseCommandTemplate("${object}${object}", rule.captures);
+  assert.deepEqual(adjacent, [{ capture: "object" }, { capture: "object" }]);
+  assert.throws(() => parseCommandTemplate("$bad ${object}", rule.captures),
+    { message: "template: expected $$ or a declared ${capture}" });
+  assert.throws(() => interpolateCommand({ segments: adjacent }, rule, undefined),
+    { message: "captures: missing or invalid typed capture" });
+
+  const segments = parseCommandTemplate("x".repeat(2039) + "${object}", rule.captures);
+  const command = { type: "game-command", segments };
+  assert.doesNotThrow(() => assert.equal(interpolateCommand(command, rule, { object: "#12345678" }).length, 2048));
+  const outputError = { message: "command: invalid single-line command" };
+  assert.throws(() => interpolateCommand(command, rule, { object: "#123456789" }), outputError);
+  for (const expanded of ["", "   ", "look\nagain"]) {
+    assert.throws(() => interpolateCommand({ segments: [{ literal: expanded }] }, { captures: {} }, {}), outputError);
+  }
+});
+
+test("channel capture substitution distinguishes displayed text from command arguments", () => {
+  const rule = { captures: { channel: "channel-name" } };
+  const values = { channel: "Team-Chat" };
+  const segments = parseCommandTemplate("Channel ${channel}", rule.captures);
+  assert.equal(interpolateCommand({ segments }, rule, values), "Channel Team-Chat");
+  assert.throws(() => interpolateCommand({ type: "game-command", segments }, rule, values),
+    { message: "template: channel-name requires @rewind followed by one whole-argument capture" });
+  const rewind = { type: "game-command", segments: parseCommandTemplate("@rewind ${channel}", rule.captures) };
+  assert.equal(interpolateCommand(rewind, rule, values), "@rewind Team-Chat");
+  assert.throws(() => interpolateCommand(rewind, rule, { channel: "   " }),
+    { message: "captures: missing or invalid typed capture" });
 });
 
 test("matching sorts by priority, match length, and supplied rule order", () => {
