@@ -272,6 +272,29 @@ test("a changed server profile keeps the other documents and reuses its unchange
   assert.equal(controller.revision, revision + 1);
 });
 
+test("a profile reset retires requests waiting for startup", async (t) => {
+  const documents = await files();
+  const startup = Promise.withResolvers();
+  const roleReads = [];
+  const { controller, window } = await app(t, async (ids) => {
+    if (!ids) return startup.promise;
+    roleReads.push(...ids);
+    return { documents: documents.filter(({ id }) => ids.includes(id)), errors: [] };
+  });
+  const obsolete = controller.setServerProfile("gm");
+  controller.resetSession();
+  const latest = controller.setServerProfile("programmer");
+  await Promise.resolve();
+  assert.deepEqual(roleReads, []);
+
+  startup.resolve({ documents, errors: [] });
+  await Promise.all([controller.ready, obsolete, latest]);
+  assert.deepEqual(roleReads, ["programmer"]);
+  assert.equal(controller.active().profile.id, "programmer");
+  assert.equal(controller.active().source, "selected by server");
+  assert.equal(window.document.querySelector("#context-menu-error").textContent, "");
+});
+
 test("late file results cannot restore a session or overwrite newer JSON; hyphens and underscores stay distinct", async (t) => {
   const documents = await files();
   const requests = [];
