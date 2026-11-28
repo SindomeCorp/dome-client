@@ -106,6 +106,45 @@ test("pruning an arriving nowrap block across local echo never retains its suffi
   assert.equal(manager.views.main.index.length, 1);
 });
 
+test("a yielded output index finishes without another socket message", async (t) => {
+  const { client, manager, win } = await createOutputApp(t);
+  const timers = new Map();
+  let timerId = 0;
+  let elapsed = 0;
+  t.mock.method(win.performance, "now", () => elapsed);
+  t.mock.method(win, "setTimeout", (callback) => {
+    timers.set(--timerId, callback);
+    return timerId;
+  });
+  const view = manager.views.main;
+  const append = view.append.bind(view);
+  t.mock.method(view, "append", (record, live) => {
+    // Simulate reaching the eight millisecond budget at the 64th row.
+    elapsed += 8 / 64;
+    return append(record, live);
+  });
+
+  const lines = Array.from({ length: 70 }, (_, index) => "output " + (index + 1));
+  client.parseSocketData(lines.join("\n") + "\n");
+  await manager.inputQueue.idle();
+  const firstSlice = timers.get(manager.indexTimer);
+  assert.ok(firstSlice, "socket output must schedule an index update");
+  let indexed = false;
+  manager.whenIndexed().then(() => { indexed = true; });
+  firstSlice();
+  await Promise.resolve();
+  assert.equal(indexed, false);
+  assert.equal(view.index.length, 64, "indexing should yield when the batch reaches its time budget");
+  const nextSlice = timers.get(manager.indexTimer);
+  assert.ok(nextSlice, "remaining output must schedule a continuation");
+  nextSlice();
+  await Promise.resolve();
+  assert.equal(indexed, true);
+  assert.equal(view.index.length, lines.length);
+  assert.equal(recordText(view.index.at(lines.length - 1)), lines.at(-1));
+  assert.equal(manager.indexTimer, null, "finished output needs no further indexing");
+});
+
 test("mounted rows stay bounded; offscreen history remains copyable", async (t) => {
   const { manager, doc, feed } = await createOutputApp(t);
   await feed(Array.from({ length: 20_000 }, (_, i) => "line " + i).join("\n") + "\n");

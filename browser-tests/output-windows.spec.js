@@ -1685,6 +1685,12 @@ test("dragging the splitter tracks the chosen side and keeps the clamped size af
     const value = element.style.getPropertyValue("--secondary-size");
     return value.endsWith("%") ? Math.round(parseFloat(value)) : null;
   });
+  await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, position: "left", secondarySize: 30 }));
+  await divider.hover({ position: { x: 1, y: 1 } });
+  await workspace.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await workspace.evaluate((element) => element.style.getPropertyValue("--secondary-size"))).toBe("30%");
+  await expect(divider).toHaveAttribute("aria-valuenow", "30");
+
   for (const [position, horizontal, expected, edge] of [
     ["left", true, 42, 0.05], ["right", true, 58, 0.95],
     ["top", false, 42, 0.05], ["bottom", false, 58, 0.95]
