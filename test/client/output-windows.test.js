@@ -39,6 +39,98 @@ test("splits route future output and closing restores chronology; reopening star
   assert.equal(manager.views.secondary.index.length, 0);
 });
 
+test("managed output placement updates the divider and restores main as active when closed", async (t) => {
+  const stored = { ...outputWindowDefaults(), secondarySize: 37.5 };
+  const { manager, doc } = await createOutputApp(t, { stored });
+  const workspace = doc.querySelector("#output-workspace");
+  const divider = doc.querySelector("#output-divider");
+  const split = doc.querySelector("#button-output-split");
+  const panel = doc.querySelector("#output-secondary-panel");
+  const verify = (open) => {
+    assert.equal(workspace.classList.contains("split-open"), open);
+    assert.equal(divider.classList.contains("hide"), !open);
+    assert.equal(panel.classList.contains("hide"), !open);
+    assert.equal(split.textContent, open ? "CLOSE SPLIT" : "SPLIT");
+    assert.equal(split.getAttribute("aria-expanded"), String(open));
+  };
+  verify(false);
+  for (const [position, orientation] of [["left", "vertical"], ["right", "vertical"], ["top", "horizontal"], ["bottom", "horizontal"]]) {
+    manager.updateSettings({ open: true, position });
+    verify(true);
+    assert.equal(workspace.dataset.position, position);
+    assert.equal(workspace.style.getPropertyValue("--secondary-size"), "37.5%");
+    assert.equal(divider.getAttribute("aria-orientation"), orientation);
+    assert.equal(divider.getAttribute("aria-valuenow"), "38");
+  }
+  doc.querySelector("[data-output-pause=secondary]").click();
+  assert.equal(manager.activePanel, "secondary");
+  manager.updateSettings({ open: false });
+  verify(false);
+  assert.equal(manager.activePanel, "main");
+});
+
+test("managed output placement supports clients without mini controls", async (t) => {
+  const { manager, doc } = await createOutputApp(t, { showReporter: false });
+  assert.equal(doc.querySelector("#button-output-split"), null);
+  manager.updateSettings({ open: true, position: "bottom" });
+  assert.equal(doc.querySelector("#output-workspace").classList.contains("split-open"), true);
+  assert.equal(doc.querySelector("#output-divider").getAttribute("aria-orientation"), "horizontal");
+  manager.updateSettings({ open: false });
+  assert.equal(doc.querySelector("#output-secondary-panel").classList.contains("hide"), true);
+});
+
+test("output presentation refreshes each pane only when its rendering preferences change", async (t) => {
+  const { manager, client, doc, feed } = await createOutputApp(t);
+  const { main, secondary } = manager.views;
+  const mainRefresh = t.mock.method(main, "refreshPresentation");
+  const secondaryRefresh = t.mock.method(secondary, "refreshPresentation");
+  const refreshCounts = () => [mainRefresh.mock.callCount(), secondaryRefresh.mock.callCount()];
+  main.element.className = "menloText colorset-acid";
+  main.element.style.fontSize = "14pt";
+  main.element.style.backgroundColor = "rgb(11, 22, 33)";
+  main.element.style.color = "rgb(44, 55, 66)";
+  const style = doc.createElement("style");
+  style.textContent = ".colorset-snow { background-color: rgb(241, 242, 243); color: rgb(37, 38, 39); }";
+  doc.head.append(style);
+  Object.assign(client.preferences, {
+    lineBufferFont: "menlo", colorSet: "acid",
+    secondaryLineBufferFont: "courier", secondaryColorSet: "snow", secondaryLineBufferFontSizePt: 16
+  });
+  manager.refreshPresentation();
+  assert.deepEqual(refreshCounts(), [1, 1]);
+  assert.equal(main.element.className, "menloText colorset-acid");
+  assert.equal(main.element.style.fontSize, "14pt");
+  assert.equal(secondary.element.className, "courierText colorset-snow");
+  assert.equal(secondary.element.style.fontSize, "16pt");
+  const panel = secondary.element.closest(".output-panel");
+  assert.equal(manager.workspace.style.getPropertyValue("--output-background"), "rgb(11, 22, 33)");
+  assert.equal(manager.workspace.style.getPropertyValue("--output-foreground"), "rgb(44, 55, 66)");
+  assert.equal(panel.style.getPropertyValue("--output-background"), "rgb(241, 242, 243)");
+  assert.equal(panel.style.getPropertyValue("--output-foreground"), "rgb(37, 38, 39)");
+  assert.equal(doc.querySelector("#browser-client").style.backgroundColor, "");
+  manager.refreshPresentation();
+  assert.deepEqual(refreshCounts(), [1, 1]);
+  client.preferences.secondaryColorSet = "normal";
+  manager.refreshPresentation();
+  assert.equal(secondary.element.className, "courierText");
+  assert.deepEqual(refreshCounts(), [1, 2]);
+  client.preferences.imagePreview = !client.preferences.imagePreview;
+  manager.refreshPresentation();
+  assert.deepEqual(refreshCounts(), [2, 3]);
+  client.preferences.sdwcNowrapBlocks = !client.preferences.sdwcNowrapBlocks;
+  manager.refreshPresentation();
+  assert.deepEqual(refreshCounts(), [3, 4]);
+
+  main.unread = 7;
+  manager.refreshPresentation();
+  assert.equal(doc.querySelector("[data-output-unread=main]").textContent, "7 unread");
+
+  await feed("first fixture row\nsecond fixture row\nthird fixture row\n");
+  client.preferences.performanceBuffer = 2;
+  manager.refreshPresentation();
+  assert.deepEqual([...manager.history.snapshot()].map(recordText), ["second fixture row", "third fixture row"]);
+});
+
 test("local echo matching an active output filter stays in main", async (t) => {
   const { manager, feed } = await createOutputApp(t);
   const echo = "[-][Team-Chat] local echo";

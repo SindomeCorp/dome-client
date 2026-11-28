@@ -541,6 +541,55 @@ test("presentation tabs save independent secondary display settings and keep log
   expect(await page.evaluate(() => window.outputTest.client.preferences.secondaryColorSet)).toBe("normal");
 });
 
+test("real output placement and presentation follow the secondary pane into its own window", async ({ page }) => {
+  await page.goto("/?entry=real");
+  await page.locator("#button-output-split").click();
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Presentation", exact: true }).click();
+  await page.locator("#colorset-option select").selectOption("acid");
+  await page.getByRole("tab", { name: "Secondary Window", exact: true }).click();
+  await page.locator("#secondarycolorset-option select").selectOption("snow");
+  await page.locator("#secondaryoutfont-option select").selectOption("courier");
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByLabel("Output layout", { exact: true }).selectOption("top");
+  await page.locator("#button-client-options-close").click();
+
+  const split = page.locator("#button-output-split");
+  const divider = page.locator("#output-divider");
+  const dock = page.locator("#output-secondary-panel");
+  const workspace = page.locator("#output-workspace");
+  await expect(divider).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(workspace).toHaveClass(/split-open/);
+  await expect(dock).toBeVisible();
+  await expect(split).toHaveAttribute("aria-expanded", "true");
+
+  const companion = await popOut(page);
+  await expect(dock).toBeHidden();
+  await expect(divider).toBeHidden();
+  await expect(workspace).not.toHaveClass(/split-open/);
+  await expect(split).toHaveAttribute("aria-expanded", "true");
+  const output = companion.locator("#secondaryBuffer");
+  await expect(output).toHaveClass(/courierText.*colorset-snow/);
+  const colors = await output.evaluate((element) => {
+    const computed = window.getComputedStyle(element);
+    return [computed.backgroundColor, computed.color];
+  });
+  const root = companion.locator("#browser-client");
+  await expect(root).toHaveCSS("background-color", colors[0]);
+  await expect(root).toHaveCSS("color", colors[1]);
+  expect(await root.evaluate((element) => [
+    element.style.getPropertyValue("--output-background"),
+    element.style.getPropertyValue("--output-foreground")
+  ])).toEqual(colors);
+  await expect(page.locator("#lineBuffer")).toHaveClass(/colorset-acid/);
+
+  await redockCompanion(companion);
+  await expect(dock).toBeVisible();
+  await expect(divider).toBeVisible();
+  await expect(workspace).toHaveClass(/split-open/);
+  await expect(page.locator("#secondaryBuffer")).toHaveClass(/courierText.*colorset-snow/);
+});
+
 test("grid nowrap blocks route intact through docked and popped-out views and unified logs", async ({ page }) => {
   await page.evaluate(async () => {
     const { manager, client, feed } = window.outputTest;

@@ -18,10 +18,10 @@ export class FakeRuleWorker {
   terminate() { this.terminated = true; }
 }
 
-export async function createOutputApp(t, { config = {}, stored, workerFactory = () => new FakeRuleWorker() } = {}) {
+export async function createOutputApp(t, { config = {}, stored, showReporter = true, workerFactory = () => new FakeRuleWorker() } = {}) {
   const presets = JSON.parse(readFileSync(new URL("../data/sindome-output-window-presets.json", import.meta.url), "utf8"));
   const data = {
-    req: {}, debugMode: true, decache: (value) => value, showReporter: () => true,
+    req: {}, debugMode: true, decache: (value) => value, showReporter: () => showReporter,
     clientOptionGroups: CLIENT_OPTION_GROUPS, shortenEnabled: false,
     outputWindows: { enabled: true, customRegexEnabled: true, presets, ...config }
   };
