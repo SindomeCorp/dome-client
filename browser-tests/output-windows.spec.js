@@ -868,6 +868,45 @@ test("the real Find highlights displayed text after complete and ANSI-split host
   await expect(second.locator("mark")).toHaveText(["[ho", "st="]);
 });
 
+test("Find shortcuts respect modifiers and the active dialog", async ({ page }) => {
+  await page.goto("/?entry=real");
+  const input = page.locator("#inputBuffer");
+  const query = page.locator("#output-find-query");
+  await input.press("Control+f");
+  await expect(query).toBeFocused();
+  await query.press("Escape");
+  await expect(query).toBeHidden();
+  await expect(input).toBeFocused();
+
+  const dispatch = (element, keys, consumed = false) => element.evaluate((target, { keys, consumed }) => {
+    const event = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...keys });
+    if (consumed) event.preventDefault();
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, { keys, consumed });
+  for (const keys of [{ key: "f" }, { key: "f", ctrlKey: true, altKey: true }, { key: "x", ctrlKey: true }]) {
+    expect(await dispatch(input, keys)).toBe(false);
+    await expect(query).toBeHidden();
+  }
+  expect(await dispatch(input, { key: "f", ctrlKey: true }, true)).toBe(true);
+  await expect(query).toBeHidden();
+  expect(await dispatch(input, { key: "F", metaKey: true })).toBe(true);
+  await expect(query).toBeFocused();
+  await query.press("Escape");
+
+  await page.locator("#button-client-options").click();
+  const general = page.getByRole("tab", { name: "General", exact: true });
+  expect(await dispatch(general, { key: "f", ctrlKey: true })).toBe(false);
+  await expect(query).toBeHidden();
+  await page.locator("#button-client-options-close").click();
+
+  await input.press("Control+r");
+  const historyQuery = page.locator("#history-search-query");
+  await expect(historyQuery).toBeVisible();
+  expect(await dispatch(historyQuery, { key: "f", ctrlKey: true })).toBe(false);
+  await expect(query).toBeHidden();
+});
+
 test("the real Find Match case control reindexes matches and navigation wraps", async ({ page }) => {
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previous = await connections();
@@ -892,10 +931,10 @@ test("the real Find Match case control reindexes matches and navigation wraps", 
   await expect(count).toHaveText("1 of 3");
   await expect(mark).toHaveText("needle");
 
-  await page.getByRole("button", { name: "Previous match" }).click();
+  await query.press("Shift+F3");
   await expect(count).toHaveText("3 of 3");
   await expect(mark).toHaveText("NEEDLE");
-  await page.getByRole("button", { name: "Next match" }).click();
+  await query.press("F3");
   await expect(count).toHaveText("1 of 3");
   await expect(mark).toHaveText("needle");
 
