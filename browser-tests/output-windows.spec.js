@@ -131,6 +131,43 @@ test("real command hints stay off when disabled during a refresh and load again 
   await expect(list).toContainText("New preference hint");
 });
 
+test("real command hints stay aligned and scrollable when the viewport changes", async ({ page }) => {
+  const commands = Array.from({ length: 50 }, (_, i) => "ux" + (i + 1) + " <name> | Fixture command " + (i + 1));
+  await page.route("**/ac/p", (route) => route.fulfill({ json: commands }));
+  await page.setViewportSize({ width: 1080, height: 720 });
+  await page.goto("/?entry=real");
+  const input = page.locator("#inputBuffer");
+  const list = page.locator(".command-suggestions");
+  await expect(list).toHaveCount(1);
+  await input.fill("ux");
+  await expect(list.locator("li")).toHaveCount(commands.length);
+  const layout = () => list.evaluate((element) => {
+    const listBox = element.getBoundingClientRect();
+    const inputBox = document.querySelector("#inputBuffer").getBoundingClientRect();
+    return {
+      leftOffset: Math.round(listBox.left - inputBox.left),
+      widthDifference: Math.round(listBox.width - inputBox.width),
+      gap: Math.round(inputBox.top - listBox.bottom),
+      topOverflow: Math.max(0, Math.round(-listBox.top)),
+      scrollable: window.getComputedStyle(element).overflowY === "auto" && element.scrollHeight > element.clientHeight
+    };
+  });
+  const expected = { leftOffset: 0, widthDifference: 0, gap: 16, topOverflow: 0, scrollable: true };
+  await expect.poll(layout).toEqual(expected);
+
+  await page.setViewportSize({ width: 520, height: 380 });
+  await expect.poll(layout).toEqual(expected);
+  await expect(input).toHaveValue("ux");
+  await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(list.locator("li").last()).toBeInViewport();
+  await expect(input).toBeFocused();
+
+  await page.setViewportSize({ width: 1020, height: 640 });
+  await expect.poll(layout).toEqual(expected);
+  await input.fill("u");
+  await expect(list).toBeHidden();
+});
+
 async function copyThroughNativeEvent(page, expected) {
   await expect.poll(async () => {
     await page.keyboard.press("Control+c");

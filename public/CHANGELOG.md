@@ -44,6 +44,7 @@ All notable changes to this project will be documented in this file.
 - Clear custom output filter test results when the draft changes or is canceled.
 - Fill the IDE hover preview when a reply arrives for the symbolic reference after moving to its numeric object reference.
 - Keep command hints on the current role and prevent an in-flight request from bringing hints back after they are disabled.
+- Keep open command hints aligned with the input when the window resizes or scrolls.
 
 ## 2026-11-27
 

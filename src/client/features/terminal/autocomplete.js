@@ -28,17 +28,17 @@ const getSuggestionListHeight = (list, availableHeight) => {
 const positionSuggestionList = ({ list, inputBuffer, win = globalThis.window }) => {
   const rect = inputBuffer.getBoundingClientRect();
   const availableAbove = Math.max(0, rect.top - SUGGESTION_INPUT_GAP_PX);
-  const listHeight = getSuggestionListHeight(list, availableAbove);
-  const top = Math.max(
-    win.scrollY,
-    rect.top + win.scrollY - listHeight - SUGGESTION_INPUT_GAP_PX
-  );
-
   list.style.position = "absolute";
   list.style.left = `${rect.left + win.scrollX}px`;
   list.style.width = `${rect.width}px`;
   list.style.maxHeight = `${availableAbove}px`;
   list.style.overflowY = "auto";
+
+  const listHeight = getSuggestionListHeight(list, availableAbove);
+  const top = Math.max(
+    win.scrollY,
+    rect.top + win.scrollY - listHeight - SUGGESTION_INPUT_GAP_PX
+  );
   list.style.top = `${top}px`;
 };
 
@@ -159,6 +159,12 @@ export function setupAutoCompleteFeature({
         list.style.zIndex = "1000";
         doc.body.appendChild(list);
 
+        const reposition = () => {
+          if (list.style.display === "block") {
+            positionSuggestionList({ list, inputBuffer, win });
+          }
+        };
+
         const render = (matches) => {
           list.innerHTML = "";
           if (matches.length === 0) {
@@ -177,7 +183,7 @@ export function setupAutoCompleteFeature({
             list.appendChild(li);
           });
           list.style.display = "block";
-          positionSuggestionList({ list, inputBuffer, win });
+          reposition();
         };
 
         const onInput = () => {
@@ -195,6 +201,8 @@ export function setupAutoCompleteFeature({
             if (arg === "destroy") {
               if (isListening) {
                 inputBuffer.removeEventListener("input", onInput);
+                win.removeEventListener("resize", reposition);
+                win.removeEventListener("scroll", reposition);
                 isListening = false;
               }
               list.remove();
@@ -208,6 +216,8 @@ export function setupAutoCompleteFeature({
           inputBuffer.commandSuggestionsOptions = arg;
           if (!isListening) {
             inputBuffer.addEventListener("input", onInput);
+            win.addEventListener("resize", reposition);
+            win.addEventListener("scroll", reposition);
             isListening = true;
           }
         };

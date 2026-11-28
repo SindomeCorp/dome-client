@@ -316,3 +316,112 @@ test("command search can include help and preserves literal arguments for insert
   type("@wh");
   assert.equal(window.document.querySelector(".command-suggestions li").textContent, "@where");
 });
+
+test("visible command hints remeasure width, height and document scroll until destroyed", async (t) => {
+  const { window } = new JSDOM("<input>", { url: "https://example.com/" });
+  t.after(() => window.close());
+  const input = window.document.querySelector("input");
+  const client = { preferences: { broadSearch: false }, inputReader: input };
+  setupAutoCompleteFeature({
+    client, doc: window.document, win: window,
+    fetchFn: async () => ({ json: async () => ["say", "save"] })
+  });
+  await client.setupAutoComplete(input);
+  const list = window.document.querySelector(".command-suggestions");
+  let inputBox = { top: 200, left: 5, width: 150 };
+  const measureInput = t.mock.method(input, "getBoundingClientRect", () => inputBox);
+  const measureList = (height, offset, scroll) => {
+    list.getBoundingClientRect = () => ({ height });
+    Object.defineProperty(list, "offsetHeight", { configurable: true, value: offset });
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: scroll });
+  };
+  const windowEvent = (type) => window.dispatchEvent(new window.Event(type));
+  measureList(40, 60, 70);
+  window.scrollX = 20;
+  window.scrollY = 50;
+  input.value = "sa";
+  input.dispatchEvent(new window.Event("input"));
+  assert.deepEqual([list.style.left, list.style.width, list.style.maxHeight, list.style.top],
+    ["25px", "150px", "184px", "194px"]);
+  assert.equal(list.style.position, "absolute");
+
+  inputBox = { top: 120, left: 12, width: 90 };
+  measureList(0, 35, 50);
+  windowEvent("resize");
+  assert.deepEqual([list.style.left, list.style.width, list.style.maxHeight, list.style.top],
+    ["32px", "90px", "104px", "119px"]);
+
+  window.scrollX = 30;
+  window.scrollY = 85;
+  measureList(0, 0, 95);
+  windowEvent("scroll");
+  assert.deepEqual([list.style.left, list.style.top], ["42px", "94px"]);
+
+  inputBox = { top: 8, left: 12, width: 90 };
+  windowEvent("resize");
+  assert.deepEqual([list.style.maxHeight, list.style.top], ["0px", "85px"]);
+
+  input.value = "s";
+  input.dispatchEvent(new window.Event("input"));
+  assert.equal(list.style.display, "none");
+
+  input.value = "sa";
+  input.dispatchEvent(new window.Event("input"));
+  assert.equal(list.style.display, "block");
+  input.commandSuggestions("close");
+  const reads = measureInput.mock.callCount();
+  windowEvent("scroll");
+  windowEvent("resize");
+  assert.equal(measureInput.mock.callCount(), reads);
+  assert.equal(list.style.display, "none");
+
+  const detach = t.mock.method(window, "removeEventListener");
+  client.clearAutoComplete();
+  assert.equal(list.isConnected, false);
+  assert.deepEqual(detach.mock.calls.map(({ arguments: [type] }) => type).sort(), ["resize", "scroll"]);
+  windowEvent("scroll");
+  windowEvent("resize");
+  assert.equal(measureInput.mock.callCount(), reads);
+});
+
+test("clearing and immediately reloading command hints cannot reuse an outstanding request", async (t) => {
+  const { window } = new JSDOM("<input>", { url: "https://example.com/" });
+  t.after(() => window.close());
+  const input = window.document.querySelector("input");
+  const client = { preferences: { broadSearch: false }, inputReader: input };
+  const delayed = Promise.withResolvers();
+  const fetchFn = t.mock.fn(async () => ({ json: async () => ["save"] }));
+  fetchFn.mock.mockImplementationOnce(async () => ({ json: async () => ["say"] }), 0);
+  fetchFn.mock.mockImplementationOnce(async () => ({ json: () => delayed.promise }), 1);
+  setupAutoCompleteFeature({ client, doc: window.document, win: window, fetchFn });
+  await client.setupAutoComplete(input);
+  const list = window.document.querySelector(".command-suggestions");
+  input.value = "sa";
+  input.dispatchEvent(new window.Event("input"));
+  assert.equal(list.style.display, "block");
+
+  const obsolete = client.setupAutoComplete(input);
+  assert.equal(list.isConnected, false);
+  client.clearAutoComplete();
+  await client.setupAutoComplete(input);
+  delayed.resolve(["stale"]);
+  await obsolete;
+  assert.deepEqual(client.autoCommands.map(({ value }) => value), ["save"]);
+  assert.equal(window.document.querySelectorAll(".command-suggestions").length, 1);
+});
+
+test("command hints skip fetch when there is no input or the URL explicitly disables them", async (t) => {
+  const { window } = new JSDOM("<input>", { url: "https://example.com/?ac=no" });
+  t.after(() => window.close());
+  const input = window.document.querySelector("input");
+  const client = { preferences: { broadSearch: false } };
+  const fetchFn = t.mock.fn(async () => ({ json: async () => [] }));
+  setupAutoCompleteFeature({ client, doc: window.document, win: window, fetchFn });
+  await client.setupAutoComplete(input);
+  window.history.replaceState(null, "", "/");
+  await client.setupAutoComplete(null);
+  assert.equal(fetchFn.mock.callCount(), 0);
+  assert.equal(window.document.querySelector(".command-suggestions"), null);
+  await client.setupAutoComplete(input);
+  assert.equal(fetchFn.mock.callCount(), 1);
+});
