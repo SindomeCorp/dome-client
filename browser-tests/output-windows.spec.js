@@ -675,6 +675,9 @@ test("detached Pause toggles only secondary scrolling and honors prevented short
     return window.outputTest.feed("main output\n[-][Team-Chat] secondary output\n");
   });
   const popup = await popOut(page);
+  const announcement = page.locator("#output-announcements");
+  const selectionCleared = "The text selection was cleared while transferring the output window.";
+  await expect(announcement).not.toHaveText(selectionCleared);
   const secondary = popup.getByRole("region", { name: "Secondary output", exact: true });
   const paused = () => page.evaluate(() => {
     const { views } = window.outputTest.manager;
@@ -682,7 +685,16 @@ test("detached Pause toggles only secondary scrolling and honors prevented short
   });
   await secondary.focus();
   await expect.poll(paused).toEqual([false, false]);
+  await secondary.evaluate((element) => {
+    window.addEventListener("keydown", (event) => {
+      element.dataset.shortcutResult = event.key + ":" + event.defaultPrevented;
+    });
+  });
+  await popup.keyboard.press("a");
+  await expect(secondary).toHaveAttribute("data-shortcut-result", "a:false");
+  expect(await paused()).toEqual([false, false]);
   await popup.keyboard.press("Pause");
+  await expect(secondary).toHaveAttribute("data-shortcut-result", "Pause:true");
   await expect.poll(paused).toEqual([false, true]);
 
   await secondary.evaluate((element) => {
@@ -693,6 +705,9 @@ test("detached Pause toggles only secondary scrolling and honors prevented short
 
   await popup.keyboard.press("Pause");
   await expect.poll(paused).toEqual([false, false]);
+  await redockCompanion(popup);
+  await expect(page.locator("#output-secondary-panel")).toBeVisible();
+  await expect(announcement).not.toHaveText(selectionCleared);
 });
 
 test("companion controls announce selection transfer, pause locally, and redock from Options", async ({ page }) => {
@@ -759,6 +774,11 @@ test("companion Find, filters, themes, media, pruning and clearing use the share
   });
   const popup = await popOut(page);
   await popup.locator("#button-output-find").click();
+  await expect(popup.getByRole("search", { name: "Find in output" })).toBeVisible();
+  await expect(popup.locator("#output-find-scope")).toBeHidden();
+  await expect(popup.locator("#output-find-scope")).toHaveValue("secondary");
+  await popup.locator("#output-find-query").fill("main before");
+  await expect(popup.locator("#output-find-count")).toHaveText("No matches");
   await popup.locator("#output-find-query").fill("find row 123");
   await expect(popup.locator("mark")).toHaveText("find row 123");
   await popup.locator("#output-find-query").press("Escape");
