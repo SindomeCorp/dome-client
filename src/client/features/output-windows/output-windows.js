@@ -167,7 +167,9 @@ class OutputWindows {
       group, generation: group?.generation ?? context.generation, ready: group ? group.ready : !shouldRoute, echo
     }));
     if (!records.length) return;
-    this.announcement = ((this.announcement || "") + records.slice(-20).map(recordText).join("\n")).slice(-1500);
+    const message = records.slice(-20).map(recordText).join("\n");
+    const pending = this.announcement;
+    this.announcement = (pending ? pending + "\n" + message : message).slice(-1500);
     if (group?.routingRules?.length) {
       const firstContent = records.find((record) => recordText(record).trim().length > 0);
       if (firstContent) this.routeBlock(group, firstContent);

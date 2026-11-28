@@ -40,6 +40,7 @@ All notable changes to this project will be documented in this file.
 - Report preference download failures and release temporary download links so exporting can be retried.
 - Keep focus on the password field when a click dismisses the saved-character picker.
 - Keep the character picker choices below its buttons so the first choice can be clicked in Firefox.
+- Keep separate output lines readable in screen-reader announcements when several updates arrive together.
 
 ## 2026-11-27
 
