@@ -180,6 +180,60 @@ test("custom rule UI validates, tests, edits and confirms removal", async (t) =>
   assert.equal(manager.settings.selected.length, 0);
 });
 
+test("deleting custom rules clears only the draft for the deleted rule", async (t) => {
+  const stored = {
+    ...outputWindowDefaults(),
+    custom: [
+      { id: "custom-alpha", name: "Alpha", pattern: "^alpha" },
+      { id: "custom-beta", name: "Beta", pattern: "^beta", ignoreCase: true }
+    ],
+    selected: ["custom-alpha", "custom-beta"]
+  };
+  const { manager, doc, memory, win } = await createOutputApp(t, { stored });
+  doc.querySelector("[data-filter-group=custom]").click();
+  const name = doc.querySelector("#output-rule-name");
+  const pattern = doc.querySelector("#output-rule-pattern");
+  const ignoreCase = doc.querySelector("#output-rule-case");
+  const error = doc.querySelector("#output-rule-error");
+  const save = doc.querySelector("#output-rule-save");
+  const cancel = doc.querySelector("#output-rule-cancel");
+
+  doc.querySelector("[aria-label='Edit Alpha']").click();
+  assert.equal(doc.activeElement, name);
+  pattern.value = "[";
+  doc.querySelector("#output-rule-test").click();
+  assert.match(error.textContent, /invalid/i);
+
+  doc.querySelector("[aria-label='Edit Beta']").click();
+  assert.equal(doc.activeElement, name);
+  assert.equal(error.textContent, "");
+  assert.deepEqual([name.value, pattern.value, ignoreCase.checked], ["Beta", "^beta", true]);
+  name.value = "Unsaved draft";
+
+  let prompt;
+  win.confirm = (message) => { prompt = message; return false; };
+  doc.querySelector("[aria-label='Delete Alpha']").click();
+  assert.match(prompt, /Alpha/);
+  assert.deepEqual(manager.settings.selected, stored.selected);
+  assert.equal(name.value, "Unsaved draft");
+
+  win.confirm = () => true;
+  doc.querySelector("[aria-label='Delete Alpha']").click();
+  assert.deepEqual(manager.settings.selected, ["custom-beta"]);
+  assert.deepEqual(manager.settings.custom.map(({ id }) => id), ["custom-beta"]);
+  assert.equal(name.value, "Unsaved draft");
+  assert.equal(save.textContent, "Save filter");
+  assert.equal(cancel.classList.contains("hide"), false);
+
+  doc.querySelector("[aria-label='Delete Beta']").click();
+  assert.deepEqual(manager.settings.custom, []);
+  assert.deepEqual(manager.settings.selected, []);
+  assert.deepEqual(memory.get("dc-output-windows").selected, []);
+  assert.deepEqual([name.value, pattern.value, ignoreCase.checked], ["", "", false]);
+  assert.equal(save.textContent, "Add filter");
+  assert.equal(cancel.classList.contains("hide"), true);
+});
+
 test("discarding custom filter previews releases routing work without disabling the saved rule", { timeout: 5000 }, async (t) => {
   let next = Promise.withResolvers();
   const { manager, doc, win, client, messages } = await createOutputApp(t, {

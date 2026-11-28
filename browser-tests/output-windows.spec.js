@@ -2296,6 +2296,47 @@ test("a command echo stays in main even when its text matches a split filter", a
   await expect(page.locator("#lineBuffer")).toContainText(">fixture command");
 });
 
+test("deleting a custom filter resets only that filter's draft", async ({ page }) => {
+  await page.goto("/?entry=real");
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  const filters = page.getByRole("tab", { name: /^Custom Filters/ });
+  await filters.click();
+  const form = page.locator("#output-rule-form");
+  const name = form.getByLabel("Name", { exact: true });
+  const pattern = form.getByLabel("Pattern (without / delimiters)");
+  const cancel = form.getByRole("button", { name: "Cancel edit" });
+  for (const [label, regex] of [["Alpha", "^alpha"], ["Beta", "^beta"]]) {
+    await name.fill(label);
+    await pattern.fill(regex);
+    await form.getByRole("button", { name: "Add filter" }).click();
+    await page.getByRole("checkbox", { name: label, exact: true }).check();
+  }
+  await expect(filters).toHaveText("Custom Filters [2/2]");
+
+  await page.getByRole("button", { name: "Edit Alpha" }).click();
+  await expect(name).toBeFocused();
+  await pattern.fill("[");
+  await form.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(page.locator("#output-rule-error")).not.toBeEmpty();
+  await page.getByRole("button", { name: "Edit Beta" }).click();
+  await expect(name).toBeFocused();
+  await expect(page.locator("#output-rule-error")).toBeEmpty();
+  await expect(pattern).toHaveValue("^beta");
+
+  await name.fill("Unsaved draft");
+  await page.getByRole("button", { name: "Delete Alpha" }).click();
+  await expect(filters).toHaveText("Custom Filters [1/1]");
+  await expect(name).toHaveValue("Unsaved draft");
+  await expect(cancel).toBeVisible();
+  await page.getByRole("button", { name: "Delete Beta" }).click();
+  await expect(filters).toHaveText("Custom Filters [0/0]");
+  await expect(name).toBeEmpty();
+  await expect(pattern).toBeEmpty();
+  await expect(cancel).toBeHidden();
+  await expect(form.getByRole("button", { name: "Add filter" })).toBeVisible();
+});
+
 test("real custom filter Test ignores results from a discarded draft", async ({ page }) => {
   await page.addInitScript(() => {
     const held = new WeakMap();
