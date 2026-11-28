@@ -1621,8 +1621,11 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Programmer (selected by server)");
   const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Neighbor #999 and #123:inspect" });
   await expect(row).toBeVisible();
+  // Place the target at the right edge so the menu must move left to fit.
+  await row.evaluate((element) => { element.style.textAlign = "right"; });
+  let point;
   const open = async () => {
-    await expect.poll(async () => { await rightText(page, row, 23); return page.getByRole("group").allTextContents(); }).toHaveLength(2);
+    await expect.poll(async () => { point = await rightText(page, row, 23); return page.getByRole("group").allTextContents(); }).toHaveLength(2);
     await expect(page.getByRole("group").nth(0)).toHaveAttribute("aria-label", "Verb #123:inspect");
     await expect(page.getByRole("group").nth(1)).toHaveAttribute("aria-label", "Object #123");
   };
@@ -1636,10 +1639,22 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   await expect(objectGroup.locator(".context-menu-heading")).toHaveAttribute("aria-hidden", "true");
   const firstItem = verbGroup.getByRole("menuitem", { name: "Copy to Clipboard", exact: true });
   const lastItem = objectGroup.getByRole("menuitem", { name: "Look", exact: true });
+  const dispatchMenuKey = (button, key) => button.evaluate((element, key) => {
+    let bubbled = false;
+    const onKeyDown = () => { bubbled = true; };
+    document.addEventListener("keydown", onKeyDown);
+    try {
+      const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      return { canceled: !element.dispatchEvent(event), bubbled };
+    } finally {
+      document.removeEventListener("keydown", onKeyDown);
+    }
+  }, key);
+  await expect(objectGroup).toHaveCSS("border-top-width", "1px");
   await expect(firstItem).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(lastItem).toBeFocused();
-  await page.keyboard.press("Home");
+  expect(await dispatchMenuKey(lastItem, "Home")).toEqual({ canceled: true, bubbled: false });
   await expect(firstItem).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(menu).toHaveCount(0);
@@ -1649,6 +1664,7 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   const box = await menu.boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x).toBeLessThan(point.x - 1);
   expect(box.x + box.width).toBeLessThanOrEqual(760);
   expect(box.y + box.height).toBeLessThanOrEqual(460);
   expect(await menu.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
@@ -1670,7 +1686,9 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   );
   await page.locator("#button-client-options-close").click();
   await open();
-  await page.keyboard.press("Escape");
+  expect(await dispatchMenuKey(firstItem, "Escape")).toEqual({ canceled: true, bubbled: false });
+  await expect(menu).toHaveCount(0);
+  await expect(row).toBeFocused();
   config.rules[0].relatedContexts[0].captures.object = "object";
   config.rules.find((rule) => rule.id === "programmer-object").actions.push({ id: "review", label: "Review object", type: "game-command", template: "@show ${object}" });
   await page.locator("#button-client-options").click();
