@@ -39,6 +39,7 @@ All notable changes to this project will be documented in this file.
 - Keep an older preference file from overwriting a newer import or interrupting a reset.
 - Report preference download failures and release temporary download links so exporting can be retried.
 - Keep focus on the password field when a click dismisses the saved-character picker.
+- Keep the character picker choices below its buttons so the first choice can be clicked in Firefox.
 
 ## 2026-11-27
 

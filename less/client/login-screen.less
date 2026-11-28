@@ -181,7 +181,12 @@
           font-size: 15px;
         }
 
+        &:not(.open) > ul.dropdown-menu {
+          display: none;
+        }
+
         ul.dropdown-menu {
+          clear: both;
           background-color: #171717;
           border: 1px solid var(--black, @black);
           min-width: 100%;

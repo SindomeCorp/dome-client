@@ -3587,6 +3587,7 @@ test("real Connect keeps focus on the password field after dismissing the charac
   await expect(picker.getByText("alpha", { exact: true }).last()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(picker.locator(".dropdown-menu")).toBeHidden();
   await expect(toggle).toBeFocused();
 
   await toggle.click();
@@ -3596,6 +3597,73 @@ test("real Connect keeps focus on the password field after dismissing the charac
   await page.keyboard.press("End");
   await page.keyboard.type("!");
   await expect(password).toHaveValue("fixture-alpha!");
+});
+
+test("real Connect handles saved, website-only, and newly added characters", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.location.pathname !== "/fixture/connect/") return;
+    window.localStorage.setItem("stored-users", JSON.stringify(["backup", "other"]));
+    window.localStorage.setItem("user-backup-passwd", JSON.stringify("fixture-backup"));
+    window.localStorage.setItem("user-other-passwd", JSON.stringify("fixture-other"));
+  });
+  await page.route("**/player-client/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" }));
+  await page.goto("/fixture/connect/");
+  const picker = page.locator("#user-picker");
+  const toggle = picker.locator(".dropdown-toggle");
+  const selected = picker.locator(".user-picker-label");
+  const password = page.getByLabel("PASSWORD", { exact: true });
+  await expect(selected).toHaveText("backup");
+  await expect(password).toHaveValue("fixture-backup");
+  await expect(picker.locator(".dropdown-menu")).toBeHidden();
+  await toggle.click();
+  await picker.getByText("other", { exact: true }).click();
+  await expect(selected).toHaveText("other");
+  await expect(password).toHaveValue("fixture-other");
+  await picker.getByText("alpha", { exact: true }).click();
+  await expect(selected).toHaveText("alpha");
+  await expect(password).toHaveValue("");
+
+  const addCharacter = picker.getByText("Add Character", { exact: true });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await addCharacter.click();
+  await expect(selected).toHaveText("alpha");
+  await expect(password).toHaveValue("");
+
+  page.once("dialog", (dialog) => dialog.accept("fresh"));
+  await addCharacter.click();
+  await expect(selected).toHaveText("fresh");
+  await expect(password).toBeFocused();
+  expect(await page.evaluate(() => window.localStorage.getItem("dc-user-login"))).toBeNull();
+  await page.keyboard.type("fixture-fresh");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveTitle("Local navigation fixture");
+  const stored = await page.evaluate(() => Object.fromEntries(
+    ["dc-user-login", "last-username", "stored-users", "user-fresh-passwd"]
+      .map((key) => [key, JSON.parse(window.localStorage.getItem(key))])
+  ));
+  expect(stored).toEqual({
+    "dc-user-login": "connect fresh fixture-fresh",
+    "last-username": "fresh",
+    "stored-users": ["backup", "other", "fresh"],
+    "user-fresh-passwd": "fixture-fresh"
+  });
+});
+
+test("real Connect auto-selects a stored character only when it exists", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.location.pathname !== "/fixture/connect/") return;
+    window.localStorage.setItem("stored-users", JSON.stringify(["alpha", "backup"]));
+    window.localStorage.setItem("user-alpha-passwd", JSON.stringify("fixture-alpha"));
+    window.localStorage.setItem("user-backup-passwd", JSON.stringify("fixture-backup"));
+  });
+  await page.route("**/player-client/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" }));
+  await page.goto("/fixture/connect/?auto=missing");
+  await expect(page.locator("#user-picker .user-picker-label")).toHaveText("alpha");
+  expect(await page.evaluate(() => window.localStorage.getItem("dc-user-login"))).toBeNull();
+
+  await page.goto("/fixture/connect/?auto=BACKUP");
+  await expect(page).toHaveTitle("Local navigation fixture");
+  expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("dc-user-login")))).toBe("connect backup fixture-backup");
 });
 
 test("real Connect follows saved TLS independently for each host and port", async ({ page }) => {
