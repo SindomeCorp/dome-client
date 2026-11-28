@@ -3569,6 +3569,91 @@ test("real split output uses updated filters after an obsolete routing worker fa
   expect(workerRequests).toBe(2);
 });
 
+test("real command history search recalls and edits commands without sending them", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("my-input-buffer", JSON.stringify(["look", "say Alpha", "say Alpha", "pose alphabet", "say other"]));
+  });
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  const connected = await fixtureState(page);
+  const input = page.locator("#inputBuffer");
+  const overlay = page.getByRole("dialog", { name: "Command History Search" });
+  const query = overlay.getByRole("textbox", { name: "Search command history" });
+  const results = overlay.getByRole("listitem");
+  const active = overlay.locator("li[aria-selected=true]");
+  const dispatch = (target, key, options = {}) => target.evaluate((element, { key, ...modifiers }) =>
+    element.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers })), { key, ...options });
+  await input.fill("unsent draft");
+
+  // Observe DOM cancellation without triggering the browser's Reload action.
+  expect(await dispatch(input, "r")).toBe(true);
+  expect(await dispatch(input, "g", { ctrlKey: true })).toBe(true);
+  for (const modifier of ["altKey", "metaKey", "shiftKey"]) {
+    expect(await dispatch(input, "r", { ctrlKey: true, [modifier]: true })).toBe(true);
+  }
+  await expect(overlay).toBeHidden();
+  await input.press("Control+r");
+  await expect(query).toBeFocused();
+  await expect(results).toHaveText(["say other", "pose alphabet", "say Alpha", "look"]);
+  expect(await dispatch(query, "r", { ctrlKey: true })).toBe(true);
+  await query.fill("  ALPHA  ");
+  await expect(results).toHaveText(["pose alphabet", "say Alpha"]);
+  await expect(active).toHaveText("pose alphabet");
+  await expect(active).toHaveClass("history-search-item active");
+  expect(await dispatch(query, "ArrowUp")).toBe(false);
+  await expect(active).toHaveText("pose alphabet");
+  expect(await dispatch(query, "ArrowDown")).toBe(false);
+  await query.press("ArrowDown");
+  await expect(active).toHaveText("say Alpha");
+  await query.press("ArrowUp");
+  await expect(active).toHaveText("pose alphabet");
+
+  await query.fill("unmatched query");
+  await expect(results).toHaveCount(0);
+  await expect(overlay.getByText("No matching commands.")).toBeVisible();
+  await query.press("ArrowDown");
+  expect(await dispatch(query, "Enter")).toBe(false);
+  await expect(overlay).toBeVisible();
+  await expect(input).toHaveValue("unsent draft");
+  await query.press("Escape");
+  await input.fill("say Alpha");
+  // Recalling the same text must still move the insertion point to the end.
+  await input.evaluate((element) => element.setSelectionRange(1, 3));
+  await input.press("Control+r");
+  await query.fill("Alpha");
+  await expect(overlay.getByText("No matching commands.")).toBeHidden();
+  const recalled = overlay.getByText("say Alpha", { exact: true });
+  expect(await recalled.evaluate((element) =>
+    element.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true })))).toBe(false);
+  await recalled.click();
+  await expect(overlay).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("say Alpha");
+  await input.press("!");
+  await expect(input).toHaveValue("say Alpha!");
+  expect((await fixtureState(page)).commands).toEqual(connected.commands);
+
+  await input.press("Control+r");
+  await expect(query).toHaveValue("");
+  await query.fill("pose");
+  await query.press("Enter");
+  await expect(overlay).toBeHidden();
+  await expect(input).toHaveValue("pose alphabet");
+  await input.press("Control+r");
+  expect(await dispatch(query, "Escape")).toBe(false);
+  await expect(overlay).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("pose alphabet");
+  expect((await fixtureState(page)).commands).toEqual(connected.commands);
+  await input.press("Control+r");
+  const close = overlay.getByRole("button", { name: "Close" });
+  await close.focus();
+  expect(await dispatch(close, "Escape")).toBe(false);
+  await expect(overlay).toBeHidden();
+  await expect(input).toBeFocused();
+});
+
 test("real Find reserves only its available keyboard shortcuts", async ({ page }) => {
   const initial = await fixtureState(page);
   await page.goto("/?entry=real");

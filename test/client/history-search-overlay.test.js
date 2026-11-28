@@ -82,15 +82,19 @@ test("history search closes on escape without selecting", () => {
 });
 
 test("history search close button and backdrop close overlay", () => {
-  const { overlay, window } = setupHistorySearch();
+  const { inputReader, overlay, query, window } = setupHistorySearch();
 
   document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true, cancelable: true }));
+  query.click();
+  assert.ok(!overlay.classList.contains("hide"), "clicks inside the dialog do not dismiss it");
   document.querySelector("#button-history-search-close").click();
   assert.ok(overlay.classList.contains("hide"));
+  assert.equal(document.activeElement, inputReader);
 
   document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true, cancelable: true }));
   overlay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   assert.ok(overlay.classList.contains("hide"));
+  assert.equal(document.activeElement, inputReader);
 });
 
 test("history search de-duplicates exact command matches", () => {
@@ -106,10 +110,10 @@ test("history search de-duplicates exact command matches", () => {
 
 test("history search keyboard navigation scrolls active item into view", (t) => {
   const { query, window } = setupHistorySearch(["one", "two", "three"]);
-  let calls = 0;
+  const calls = [];
   const original = window.HTMLElement.prototype.scrollIntoView;
-  window.HTMLElement.prototype.scrollIntoView = () => {
-    calls++;
+  window.HTMLElement.prototype.scrollIntoView = function (options) {
+    calls.push({ text: this.textContent, options });
   };
   t.after(() => {
     window.HTMLElement.prototype.scrollIntoView = original;
@@ -118,5 +122,8 @@ test("history search keyboard navigation scrolls active item into view", (t) => 
   document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true, cancelable: true }));
   query.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
 
-  assert.ok(calls >= 2);
+  assert.deepEqual(calls, [
+    { text: "three", options: { block: "nearest" } },
+    { text: "two", options: { block: "nearest" } }
+  ]);
 });
