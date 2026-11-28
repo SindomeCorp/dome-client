@@ -237,6 +237,52 @@ test("a yielded output index finishes without another socket message", async (t)
   assert.equal(manager.indexTimer, null, "finished output needs no further indexing");
 });
 
+test("a socket batch indexes routed nowrap rows and ordinary output in their respective panes", async (t) => {
+  const { client, manager, win } = await createOutputApp(t);
+  client.preferences.sdwcNowrapBlocks = true;
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  await manager.idle();
+  const timers = new Map();
+  let timerId = 0;
+  t.mock.method(win, "setTimeout", (callback) => {
+    timers.set(--timerId, callback);
+    return timerId;
+  });
+
+  client.parseSocketData("#$# SDWC-START-NOWRAP\n[-][Team-Chat] table\ncontinued\n#$# SDWC-END-NOWRAP\nordinary\n");
+  await manager.inputQueue.idle();
+  await Promise.all([...manager.pending]);
+  const indexOutput = timers.get(manager.indexTimer);
+  assert.ok(indexOutput, "routed output must schedule an index update");
+  indexOutput();
+
+  const { main, secondary } = manager.views;
+  assert.equal(main.index.length, 1);
+  assert.equal(recordText(main.index.at(0)), "ordinary");
+  assert.equal(secondary.index.length, 2);
+  assert.equal(recordText(secondary.index.at(0)), "[-][Team-Chat] table");
+  assert.equal(recordText(secondary.index.at(1)), "continued");
+});
+
+test("a Find snapshot queued with incoming output settles at its requested boundary", async (t) => {
+  const { client, manager } = await createOutputApp(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  let snapshot;
+  let error;
+  const row = manager.history.next;
+  client.parseSocketData("first row\nsecond row\nthird row\n");
+  manager.snapshot(controller.signal, row + 1, row + 1).then(
+    (value) => { snapshot = value; },
+    (reason) => { error = reason; }
+  );
+  await manager.inputQueue.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(error, undefined);
+  assert.ok(snapshot, "the queued snapshot must settle after its input boundary");
+  assert.deepEqual([...snapshot].map(recordText), ["second row"]);
+});
+
 test("mounted rows stay bounded; offscreen history remains copyable", async (t) => {
   const { manager, doc, feed } = await createOutputApp(t);
   await feed(Array.from({ length: 20_000 }, (_, i) => "line " + i).join("\n") + "\n");
