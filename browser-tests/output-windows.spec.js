@@ -2936,6 +2936,42 @@ test("double-clicking either output pane toggles pause and restores the input cu
   expect(await focusRequests()).toBe(0);
 });
 
+test("real output double-click respects the media control and pause-button-only preference", async ({ page }) => {
+  const state = async () => (await (await page.request.get("/fixture/state")).json());
+  const previous = await state();
+  await page.route("https://media.example/double-click.png", (route) => route.fulfill({
+    contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>"
+  }));
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await state()).connections).toBeGreaterThan(previous.connections);
+  const connected = await state();
+  const response = await page.request.post("/fixture/data", {
+    data: { text: "ordinary double-click fixture\nhttps://media.example/double-click.png\n" }
+  });
+  expect(response.ok()).toBe(true);
+  const input = page.locator("#inputBuffer");
+  await input.fill("retain this draft");
+  const openScrollOptions = async (value) => {
+    await page.locator("#button-client-options").click();
+    await page.getByRole("tab", { name: "General", exact: true }).click();
+    await page.locator("#scroll-option select").selectOption(value);
+    await page.locator("#button-client-options-close").click();
+  };
+  const output = page.locator("#lineBuffer");
+  const pause = page.getByRole("button", { name: "Pause main scrolling", exact: true });
+  await openScrollOptions("dbl");
+  const preview = output.getByRole("button", { name: "Toggle media preview" });
+  await preview.focus();
+  await preview.dblclick();
+  await expect(pause).toBeVisible();
+  await expect(input).not.toBeFocused();
+  await openScrollOptions("none");
+  await output.getByText("ordinary double-click fixture", { exact: true }).dblclick();
+  await expect(pause).toBeVisible();
+  await expect(input).toHaveValue("retain this draft");
+  expect((await state()).commands).toEqual(connected.commands);
+});
+
 test("double-clicking detached output requests focus for the opener command input", async ({ page, browserName }) => {
   await page.evaluate(() => {
     const { client, manager, feed } = window.outputTest;

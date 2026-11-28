@@ -1833,8 +1833,126 @@ test("virtual selection collapses media at the first pinned row beyond the rende
   assert.equal(doc.getSelection().toString(), lines[5]);
 });
 
+test("virtual output initializes distinct accessible regions and coalesces native events", async (t) => {
+  const { manager, win, doc, feed } = await createOutputApp(t);
+  for (const [name, label] of [["main", "Main output"], ["secondary", "Secondary output"]]) {
+    const view = manager.views[name];
+    assert.equal(view.paused, false);
+    assert.equal(view.following, true);
+    assert.equal(view.element.getAttribute("role"), "region");
+    assert.equal(view.element.getAttribute("aria-label"), label);
+    assert.equal(view.element.getAttribute("aria-live"), null);
+    assert.equal(view.element.tabIndex, 0);
+    assert.equal(view.rows.className, "output-rows");
+    assert.equal(view.rows.getAttribute("role"), "list");
+    for (const spacer of [view.top, view.bottom]) {
+      assert.equal(spacer.className, "output-spacer");
+      assert.equal(spacer.getAttribute("aria-hidden"), "true");
+    }
+  }
+  await feed("fixture row\n");
+  const main = manager.views.main;
+  const scroll = t.mock.method(main, "onScroll", () => {});
+  const onKey = t.mock.method(main, "onKey", () => {});
+  const activate = t.mock.method(main, "activate", () => {});
+  const onClick = t.mock.method(main, "onClick", () => {});
+  const schedule = t.mock.method(main, "schedule", () => {});
+  for (const type of ["scroll", "focusin", "pointerdown", "click", "keydown"]) {
+    main.element.dispatchEvent(new win.Event(type, { bubbles: true }));
+  }
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  assert.deepEqual([scroll.mock.callCount(), onKey.mock.callCount(), activate.mock.callCount(), onClick.mock.callCount(),
+    schedule.mock.callCount()], [1, 1, 2, 1, 1]);
+});
+
+test("virtual output double-click respects media, preferences, and selections in another pane", async (t) => {
+  const { manager, client, doc, win, feed } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["ooc-chat"] });
+  await feed("main words https://media.example/interaction.png\n[-][OOC-Chat] secondary words\n");
+  const { main, secondary } = manager.views;
+  const selection = doc.getSelection();
+  const clearRange = t.mock.method(selection, "removeAllRanges");
+  const own = main.rows.querySelector("[data-output-id]").firstChild;
+  const other = secondary.rows.querySelector("[data-output-id]").firstChild;
+  const double = (target) => !target.dispatchEvent(new win.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  client.preferences.autoScroll = "none";
+  selection.setBaseAndExtent(own, 0, own, 4);
+  assert.equal(double(main.element), false);
+  assert.equal(selection.toString(), "main");
+  assert.equal(main.paused, false);
+
+  client.preferences.autoScroll = "dbl";
+  for (const control of main.rows.querySelectorAll("a, button")) {
+    assert.equal(double(control), false);
+    assert.equal(selection.toString(), "main");
+    assert.equal(main.paused, false);
+  }
+  selection.setBaseAndExtent(other, 0, other, 5);
+  assert.equal(double(main.element), true);
+  assert.equal(main.paused, true);
+  assert.equal(clearRange.mock.callCount(), 0, "the pause gesture only explicitly clears its own pane's selection");
+  selection.setBaseAndExtent(own, 0, own, 4);
+  assert.equal(double(main.element), true);
+  assert.equal(main.paused, false);
+  assert.equal(clearRange.mock.callCount(), 1);
+  assert.equal(doc.activeElement, client.inputReader);
+});
+
+test("virtual output cancels the hold timer on release, cancellation, and pointer exit", async (t) => {
+  const { manager, client, win } = await createOutputApp(t);
+  client.preferences.autoScroll = "long";
+  const view = manager.views.main;
+  const pending = new Map();
+  let next = 0;
+  t.mock.method(win, "setTimeout", (fn) => {
+    pending.set(++next, fn);
+    return next;
+  });
+  t.mock.method(win, "clearTimeout", (id) => pending.delete(id));
+  const press = (type, button = 0) => view.element.dispatchEvent(new win.MouseEvent(type, { button, bubbles: true }));
+  press("pointerdown", 2);
+  assert.equal(pending.size, 0);
+  for (const ending of ["pointerup", "pointercancel", "pointerleave"]) {
+    press("pointerdown");
+    assert.equal(pending.size, 1);
+    press(ending);
+    assert.equal(pending.size, 0, ending);
+    assert.equal(view.paused, false);
+  }
+});
+
+test("virtual output distinguishes first overscroll and empty-help events from user pauses", async (t) => {
+  const { manager, client, feed } = await createOutputApp(t);
+  client.preferences.scrollUpToPause = true;
+  await feed("scroll reference\n");
+  const { main, secondary } = manager.views;
+  main.expectedScrollTop = null;
+  main.element.scrollTop = -1;
+  main.onScroll();
+  assert.equal(main.following, true, "a first overscroll sample has no earlier position to move away from");
+  assert.equal(main.paused, false);
+  assert.equal(main.expectedScrollTop, -1);
+
+  Object.defineProperties(main.element, {
+    clientHeight: { value: 100 },
+    scrollHeight: { value: 100 }
+  });
+  main.expectedScrollTop = 1;
+  main.element.scrollTop = -0.01;
+  main.onScroll();
+  assert.equal(main.paused, true, "a full epsilon outside the clamp is still a scroll gesture");
+
+  secondary.following = false;
+  secondary.element.scrollTop = 0;
+  secondary.expectedScrollTop = 20;
+  const schedule = t.mock.method(secondary, "schedule", () => {});
+  secondary.onScroll();
+  assert.equal(secondary.paused, false);
+  assert.equal(schedule.mock.callCount(), 0);
+});
+
 test("virtual output coalesces frames and ignores a late measurement after destruction", (t) => {
-  const { window: win } = new JSDOM("<div id=\"output\"></div>", { pretendToBeVisual: true });
+  const { window: win } = new JSDOM("<div id=\"output\" aria-live=\"polite\"></div>", { pretendToBeVisual: true });
   t.after(() => win.close());
   const doc = win.document;
   const element = doc.querySelector("#output");
@@ -1858,6 +1976,7 @@ test("virtual output coalesces frames and ignores a late measurement after destr
   };
 
   const view = new VirtualOutputView({ element, client: { preferences: { autoScroll: "long" } }, win, name: "secondary" });
+  assert.equal(element.getAttribute("aria-live"), null);
   view.append({ id: 1, runs: [{ text: "retained row", classes: [], inlineStyles: [] }] });
   view.render();
   const row = element.querySelector("[data-output-id]");
