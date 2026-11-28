@@ -439,6 +439,57 @@ test("context menus: optional underlines follow active regex rules without chang
   await chmod(screenshot, 0o600);
 });
 
+test("real reference menus omit unavailable Copy and keep native menus for copy-only rules", async ({ page }) => {
+  await page.addInitScript((config) => {
+    window.localStorage.setItem("dc-context-menus", JSON.stringify(config));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      get() { throw new Error("Fixture Clipboard API blocked"); }
+    });
+    window.referenceMenuCancellation = [];
+    document.addEventListener("contextmenu", (event) => {
+      window.setTimeout(() => window.referenceMenuCancellation.push(event.defaultPrevented), 0);
+    }, { capture: true });
+  }, referenceContextMenus());
+  const initial = await fixtureState(page);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+
+  const openOptions = async () => {
+    await page.locator("#button-client-options").click();
+    await page.locator("#client-options-tab-context").click();
+  };
+  const closeOptions = () => page.locator("#button-client-options-close").click();
+  await openOptions();
+  await page.locator("#context-menu-underline").check();
+  await closeOptions();
+  await socketFeed(page, "Capability #123:look\r\n");
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Capability #123:look" });
+  await expect(row).toBeVisible();
+  const cancellation = () => page.evaluate(() => window.referenceMenuCancellation);
+  await rightText(page, row, 13);
+  await expect.poll(cancellation).toEqual([false]);
+  await expect(page.getByRole("menu", { name: "Reference actions" })).toHaveCount(0);
+  expect(await underlinedText(row)).toBe("");
+  await page.keyboard.press("Escape");
+
+  await openOptions();
+  await page.locator("#context-menu-override").check();
+  await page.locator("#context-menu-profile").selectOption("programmer");
+  await closeOptions();
+  await expect.poll(() => underlinedText(row)).toBe("#123:look");
+  await rightText(page, row, 13);
+  await expect.poll(cancellation).toEqual([false, true]);
+  const menu = page.getByRole("menu", { name: "Reference actions" });
+  await expect(menu.getByRole("menuitem", { name: "@list", exact: true })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Copy to Clipboard", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  expect(pageErrors).toEqual([]);
+  expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
+});
+
 test("context menus: underlines work in both panes, pop-outs and redocked output", async ({ page }) => {
   await start(page);
   await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, selected: ["team-chat"] }));
