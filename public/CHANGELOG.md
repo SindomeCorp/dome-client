@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## 2026-11-28
 
 ### Fixed
+- Restore focus to the control that opened Find even after pressing the shortcut again.
 - Keep Find navigation from jumping to results for the previous query while a new query is pending.
 - Stop a pending Find query from jumping to a result after closing and reopening Find.
 - Prevent a pending Find result from jumping to the old query while typing a new one.

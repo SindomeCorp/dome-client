@@ -3542,6 +3542,31 @@ test("real Find reserves only its available keyboard shortcuts", async ({ page }
   await expect(form).toBeHidden();
 });
 
+test("real Find keeps the original focus target when its shortcut is repeated", async ({ page }) => {
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  const input = page.locator("#inputBuffer");
+  const query = page.locator("#output-find-query");
+  await input.press("Control+f");
+  await expect(query).toBeFocused();
+  await query.fill("remembered query");
+  await query.press("End");
+  await query.press("Control+f");
+  await expect(query).toBeFocused();
+  expect(await query.evaluate((element) => [element.selectionStart, element.selectionEnd])).toEqual([0, "remembered query".length]);
+  await query.press("Escape");
+  await expect(page.locator("#output-find")).toBeHidden();
+  await expect(input).toBeFocused();
+
+  const findButton = page.locator("#button-output-find");
+  await findButton.focus();
+  await findButton.press("Enter");
+  await expect(query).toBeFocused();
+  await query.press("Escape");
+  await expect(findButton).toBeFocused();
+});
+
 test("real Find navigates backward and wraps between repeated matches on one row", async ({ page }) => {
   const initial = await fixtureState(page);
   await page.goto("/?entry=real");

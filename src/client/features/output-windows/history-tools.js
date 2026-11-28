@@ -162,7 +162,7 @@ export function setupHistoryTools(manager) {
     }
   }
   function open() {
-    previousFocus = doc.activeElement;
+    if (form.classList.contains("hide")) previousFocus = doc.activeElement;
     form.classList.remove("hide");
     query.focus();
     query.select();
