@@ -494,16 +494,14 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
   const verbUpdate = buildOverlayPayloadUpdate({
     kind: "verb",
     data: {
-      objectId: "#12",
-      verbName: "look",
+      objectId: " #12 ",
+      verbName: " look ",
       payload: { resolved_object: "#10", value: ["line one"] }
     }
   });
   assert.deepEqual(verbUpdate, {
     cacheKeys: ["#12::look", "#10::look"],
-    itemName: "look",
     kind: "verb",
-    objectId: "#12",
     payload: { resolved_object: "#10", value: ["line one"] }
   });
 
@@ -516,13 +514,13 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
   });
   assert.deepEqual(propUpdate, {
     cacheKeys: ["#12::name"],
-    itemName: "name",
     kind: "prop",
-    objectId: "#12",
     payload: {}
   });
   assert.equal(buildOverlayPayloadUpdate({ kind: "verb", data: { objectId: "#12" } }), null);
   assert.equal(buildOverlayPayloadUpdate({ kind: "unknown", data: { objectId: "#12" } }), null);
+  assert.equal(buildOverlayPayloadUpdate({ kind: "prop" }), null);
+  assert.equal(buildOverlayPayloadUpdate({ kind: "prop", data: { propertyName: "name" } }), null);
 
   const overlayCache = { current: { verb: new Map(), prop: new Map() } };
   let overlay = { kind: "verb", objectId: "#12", itemName: "look", loading: true };
@@ -548,6 +546,13 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
     assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: verbUpdate }), true);
     assert.equal(overlay, unmatched);
   }
+
+  overlay = { kind: "verb", objectId: "#10", itemName: "look", loading: true };
+  assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: verbUpdate }), true);
+  assert.deepEqual(overlay, {
+    kind: "verb", objectId: "#10", itemName: "look", loading: false,
+    payload: { resolved_object: "#10", value: ["line one"] }
+  });
 
   overlay = { kind: "prop", objectId: "#12", itemName: "other", loading: true };
   assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: propUpdate }), true);

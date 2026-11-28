@@ -3729,6 +3729,10 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await hoverCode(1, 9);
   const propertyRequest = "#$# SDWC%%PROP-OVERLAY%%$tools%%label";
   await expect.poll(commands).toEqual([verbRequest, propertyRequest]);
+  const numericRequest = "#$# SDWC%%PROP-OVERLAY%%#17%%label";
+  await hoverCode(2, 6);
+  await expect.poll(commands).toEqual([verbRequest, propertyRequest, numericRequest]);
+  await expect(overlay).toContainText("Loading...");
   await socketFeed(page, "#$# SDWC%%PROP-OVERLAY%%" + JSON.stringify({
     object: "$tools", property: "label", resolved_object: "#17", value: ["Fixture property", 0, null, false]
   }) + "\n");
@@ -3738,13 +3742,13 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await expect.poll(rendered).toBe(expected);
   await hoverCode(4, 3);
   await expect(overlay).toHaveCount(0);
-  await hoverCode(2, 6);
+  await hoverCode(1, 9);
   await expect.poll(rendered).toBe(expected);
-  expect(await commands()).toEqual([verbRequest, propertyRequest]);
+  expect(await commands()).toEqual([verbRequest, propertyRequest, numericRequest]);
 
   await hoverCode(3, 6);
   const missingRequest = "#$# SDWC%%PROP-OVERLAY%%#18%%missing";
-  await expect.poll(commands).toEqual([verbRequest, propertyRequest, missingRequest]);
+  await expect.poll(commands).toEqual([verbRequest, propertyRequest, numericRequest, missingRequest]);
   await expect(overlay).toContainText("#18.missing");
   await expect(overlay).toContainText("Loading...");
   await hoverCode(2, 6);
@@ -3777,7 +3781,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await ide.keyboard.press("Control+BracketLeft");
   await expect.poll(editorText).toContain("this:preview();");
   await expect(overlay).toHaveCount(0);
-  expect(await commands()).toEqual([verbRequest, propertyRequest, missingRequest]);
+  expect(await commands()).toEqual([verbRequest, propertyRequest, numericRequest, missingRequest]);
 });
 
 test("the real IDE shortcut guide keeps editing shortcuts from reaching the document", async ({ page }) => {

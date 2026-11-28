@@ -42,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - Keep the character picker choices below its buttons so the first choice can be clicked in Firefox.
 - Keep separate output lines readable in screen-reader announcements when several updates arrive together.
 - Clear custom output filter test results when the draft changes or is canceled.
+- Fill the IDE hover preview when a reply arrives for the symbolic reference after moving to its numeric object reference.
 
 ## 2026-11-27
 
