@@ -1481,6 +1481,45 @@ test("context menus: pointer positioning, keyboard chooser and native bypass sta
   await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("#456.name");
 });
 
+test("context menus: links keep their context actions and handled events stay handled", async ({ page }) => {
+  await start(page);
+  await feed(page, "#123 http://127.0.0.1:4318/#456\n");
+  const row = page.locator("#lineBuffer [data-output-id]").last();
+  const link = row.getByRole("link");
+  await expect(link).toHaveText("http://127.0.0.1:4318/#456");
+
+  let plainPoint;
+  await expect.poll(async () => {
+    plainPoint = await rightText(page, row, 1);
+    return page.getByRole("menu").count();
+  }).toBe(1);
+  await page.keyboard.press("Escape");
+  await row.evaluate((target, point) => {
+    const event = new window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, button: 2, clientX: point.x, clientY: point.y
+    });
+    event.preventDefault();
+    target.dispatchEvent(event);
+  }, plainPoint);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  const allowed = await link.evaluate((target) => {
+    const text = target.firstChild;
+    const offset = text.length - 2;
+    const range = document.createRange();
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 1);
+    const bounds = range.getBoundingClientRect();
+    const pointer = new window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, button: 2, clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2
+    });
+    const keyboard = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F10", shiftKey: true });
+    return [target.dispatchEvent(pointer), target.dispatchEvent(keyboard)];
+  });
+  expect(allowed).toEqual([true, true]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
 test("context menus: the keyboard chooser keeps adjacent custom matches in reading order", async ({ page }) => {
   await start(page);
   await editConfig(page, (config) => {
