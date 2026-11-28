@@ -158,6 +158,42 @@ test("context menu validation accepts exact registry limits and rejects the next
   for (const flags of ["g", "m", "ii"]) assert.throws(() => updateFirstRule({ flags }), /rules\[0\]\.flags/);
 });
 
+test("context menu validation checks rule identity, flags and field-specific errors", () => {
+  const rule = { id: "first", priority: 0, pattern: "word", captures: {}, actions: [] };
+  const profile = { id: "fixture", label: "Fixture", rules: ["first"] };
+  const document = { version: 1, rules: [rule], profiles: [profile] };
+  const validateRule = (patch) => validateContextMenus({ ...document, rules: [{ ...rule, ...patch }] });
+  for (const flags of [undefined, "", "i", "u", "iu", "ui"]) {
+    assert.doesNotThrow(() => {
+      const validated = validateRule({ flags });
+      assert.equal(validated.rules.get("first").flags, flags);
+    });
+  }
+
+  assert.throws(() => validateContextMenus([]), { message: "config: expected an object" });
+  assert.throws(() => validateContextMenus({ ...document, version: 2 }), { message: "version: unsupported version" });
+  assert.throws(() => validateContextMenus({ ...document, rules: {} }), { message: "rules: expected at most 128 rules" });
+  assert.throws(() => validateContextMenus({ ...document, rules: [rule, rule] }), { message: "rules[1]: invalid or duplicate ID" });
+  for (const [patch, message] of [
+    [{ id: "bad id" }, "rules[0]: invalid or duplicate ID"],
+    [{ id: 1 }, "rules[0]: invalid or duplicate ID"],
+    [{ id: ["first"] }, "rules[0]: invalid or duplicate ID"],
+    [{ priority: "0" }, "rules[0].priority: expected bounded integer"],
+    [{ pattern: "" }, "rules[0].pattern: expected regex source (1–2048 characters)"],
+    [{ pattern: ["word"] }, "rules[0].pattern: expected regex source (1–2048 characters)"],
+    [{ flags: ["i"] }, "rules[0].flags: only i and u flags are supported"],
+    [{ captures: null }, "rules[0].captures: expected an object"],
+    [{ actions: null }, "rules[0].actions: expected an array of at most 24 actions"],
+    [{ relatedContexts: {} }, "rules[0].relatedContexts: expected at most four related contexts"]
+  ]) assert.throws(() => validateRule(patch), { message });
+  for (const flags of [undefined, "", "u"]) assert.throws(() => validateRule({ pattern: "\\a", flags }), (error) => {
+    assert.match(error.message, /^rules\[0\]\.pattern:/);
+    assert.ok(error.cause instanceof SyntaxError);
+    return true;
+  });
+  assert.equal(validateRule({ pattern: "\\a", flags: "i" }).rules.size, 1);
+});
+
 test("matching sorts by priority, match length, and supplied rule order", () => {
   const rules = compileContextRules([
     { id: "shorter", pattern: "#23", priority: 10, captures: {} },
