@@ -583,7 +583,7 @@ test("an offscreen export keeps its chronology while a split closes, history is 
 });
 
 test("a prepared selection uses the native clipboard event and is invalidated by clear", async (t) => {
-  const { manager, doc, win, feed } = await createOutputApp(t);
+  const { manager, doc, win, feed, messages } = await createOutputApp(t);
   await feed(Array.from({ length: 1000 }, (_, i) => "line " + i).join("\n") + "\n");
   const view = manager.views.main;
   view.setPaused(true);
@@ -595,11 +595,24 @@ test("a prepared selection uses the native clipboard event and is invalidated by
   doc.getSelection().setBaseAndExtent(view.mounted.get(1).firstChild, 0, tail, 8);
   doc.dispatchEvent(new win.Event("selectionchange"));
   await settle();
+  const missing = new win.Event("copy", { bubbles: true, cancelable: true });
+  doc.body.dispatchEvent(missing);
+  assert.equal(missing.defaultPrevented, true);
+  assert.equal(messages.at(-1), "Copying selected output failed: This browser did not provide access to the Copy action.");
+
+  const denied = new win.Event("copy", { bubbles: true, cancelable: true });
+  denied.clipboardData = { setData() { throw new Error("clipboard denied"); } };
+  doc.body.dispatchEvent(denied);
+  assert.equal(messages.at(-1), "Copying selected output failed: clipboard denied");
+
   let copied;
   const event = new win.Event("copy", { bubbles: true, cancelable: true });
-  event.clipboardData = { setData(_type, text) { copied = text; } };
+  let mimeType;
+  event.clipboardData = { setData(type, text) { mimeType = type; copied = text; } };
   doc.body.dispatchEvent(event);
   assert.equal(copied, Array.from({ length: 1000 }, (_, i) => "line " + i).join("\n"));
+  assert.equal(mimeType, "text/plain");
+  assert.equal(messages.at(-1), "Selected output copied.");
   manager.clear();
   const after = new win.Event("copy", { bubbles: true, cancelable: true });
   after.clipboardData = { setData() { assert.fail("cleared selection must not be copied"); } };
@@ -629,6 +642,21 @@ test("clearing during selection preparation aborts it without offering obsolete 
     operationSignal.throwIfAborted();
     return snapshot(operationSignal, ...bounds);
   });
+  const selection = doc.getSelection();
+  const oldHead = selection.anchorNode;
+  const pageErrors = [];
+  win.addEventListener("error", (event) => pageErrors.push(event.message));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  selection.removeAllRanges();
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  t.mock.timers.tick(80);
+  t.mock.timers.reset();
+  assert.equal(snapshots.mock.callCount(), 0, "a cleared selection must cancel preparation before its timer fires");
+  assert.deepEqual(pageErrors, []);
+  assert.equal(messages.some((message) => message.includes("Preparing selected output failed")), false);
+
+  selection.setBaseAndExtent(oldHead, 0, tail, 8);
   const askCopy = (target, { preempted = false } = {}) => {
     const event = new win.Event("copy", { bubbles: true, cancelable: true });
     if (preempted) event.preventDefault();

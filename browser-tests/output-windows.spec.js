@@ -1919,27 +1919,37 @@ test("scrolling while text is selected renders old rows and copies the entire lo
     const row = view.mounted.get(view.index.at(top).id);
     const { manager } = window.outputTest;
     const snapshot = manager.snapshot.bind(manager);
-    const pending = Promise.withResolvers();
-    window.releaseCopyPreparation = pending.resolve;
-    window.copySnapshotRequests = 0;
-    manager.snapshot = async (...args) => {
-      window.copySnapshotRequests++;
+    window.copyPreparations = [];
+    manager.snapshot = async (signal, ...bounds) => {
+      const pending = Promise.withResolvers();
+      window.copyPreparations.push({ signal, release: pending.resolve });
       await pending.promise;
-      return snapshot(...args);
+      return snapshot(signal, ...bounds);
     };
     document.getSelection().setBaseAndExtent(window.selectionAnchor, 8, row.firstChild, 2);
     const id = Number(row.dataset.outputId);
     const parts = [];
     for (let n = id; n <= 2000; n++) parts.push("selected history line " + (n - 1));
-    parts[0] = parts[0].slice(2);
+    parts[0] = parts[0].slice(3);
     parts[parts.length - 1] = parts[parts.length - 1].slice(0, 8);
     return parts.join("\n");
   });
   await page.keyboard.press("Control+c");
   await page.keyboard.press("Control+c");
   await expect(page.locator("#output-announcements")).toHaveText("Preparing selected output. Copy again when it is ready.");
-  expect(await page.evaluate(() => window.copySnapshotRequests)).toBe(1);
-  await page.evaluate(() => window.releaseCopyPreparation());
+  expect(await page.evaluate(() => window.copyPreparations.length)).toBe(1);
+  await page.evaluate(() => {
+    const selection = document.getSelection();
+    selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, selection.focusNode, 3);
+  });
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => page.evaluate(() => window.copyPreparations.map(({ signal }) => signal.aborted)))
+    .toEqual([true, false]);
+  await page.evaluate(() => {
+    window.copyPreparations[0].release();
+    window.copyPreparations[1].release();
+  });
+  await expect(page.locator("#output-announcements")).toContainText("Selected output is ready.");
   await copyThroughNativeEvent(page, expected);
 });
 
