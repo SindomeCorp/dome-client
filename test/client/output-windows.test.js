@@ -286,6 +286,82 @@ test("custom rule UI validates, tests, edits and confirms removal", async (t) =>
   assert.equal(manager.settings.selected.length, 0);
 });
 
+test("custom filter preview skips invalid drafts and clears feedback when editing or saving", async (t) => {
+  const { manager, doc, win } = await createOutputApp(t);
+  doc.querySelector("[data-filter-group=custom]").click();
+  const form = doc.querySelector("#output-rule-form");
+  const name = doc.querySelector("#output-rule-name");
+  const pattern = doc.querySelector("#output-rule-pattern");
+  const sample = doc.querySelector("#output-rule-sample");
+  const preview = doc.querySelector("#output-rule-test");
+  const result = doc.querySelector("#output-rule-test-result");
+  const error = doc.querySelector("#output-rule-error");
+  const submit = () => form.dispatchEvent(new win.Event("submit", { cancelable: true }));
+  const match = t.mock.method(manager.runner, "match", async () => [true, false, true]);
+  const uuid = t.mock.method(win.crypto, "randomUUID", () => "ad1f8b31-bd33-4d25-a5d2-806f749c5c42");
+
+  name.value = "Example";
+  pattern.value = "[";
+  preview.click();
+  assert.match(error.textContent, /invalid/i);
+  assert.equal(match.mock.callCount(), 0);
+  assert.equal(result.textContent, "");
+
+  pattern.value = "^MATCH";
+  sample.value = "MATCH first\r\nskip\rMATCH last";
+  preview.click();
+  assert.equal(error.textContent, "");
+  assert.equal(result.textContent, "Testing…");
+  assert.deepEqual(match.mock.calls[0].arguments[0], ["MATCH first", "skip", "MATCH last"]);
+  await Promise.resolve();
+  assert.equal(result.textContent, "✓ 1: MATCH first\n– 2: skip\n✓ 3: MATCH last");
+  assert.equal(submit(), false, "prevent the form from navigating");
+  assert.deepEqual([name.value, pattern.value, sample.value, result.textContent, error.textContent], ["", "", "", "", ""]);
+  assert.equal(manager.settings.custom[0].id, "custom-ad1f8b31-bd33-4d25-a5d2-806f749c5c42");
+
+  const row = doc.querySelector("#output-custom-rules .output-rule");
+  assert.deepEqual([...row.querySelectorAll("button")].map((button) => [button.type, button.textContent]), [["button", "Edit"], ["button", "×"]]);
+  manager.runner.suspended.add(manager.settings.custom[0].id);
+  manager.options.refresh();
+  assert.match(doc.querySelector("#output-custom-rules label").textContent, /suspended; edit or toggle to retry/);
+  doc.querySelector("[aria-label='Edit Example']").click();
+  const issued = uuid.mock.callCount();
+  preview.click();
+  await Promise.resolve();
+  assert.equal(uuid.mock.callCount(), issued, "preview keeps the ID of the filter being edited");
+  assert.equal(doc.querySelector("#output-rule-save").textContent, "Save filter");
+  assert.equal(result.textContent, "✓ 1: ");
+  doc.querySelector("#output-rule-cancel").click();
+  assert.equal(result.textContent, "");
+  assert.equal(doc.querySelector("#output-rule-save").textContent, "Add filter");
+  assert.equal(manager.settings.custom[0].name, "Example");
+});
+
+test("output layout controls open, reposition, and close without prompting while already single", async (t) => {
+  const { manager, doc, win } = await createOutputApp(t);
+  const layout = doc.querySelector("#output-layout");
+  const confirm = t.mock.method(win, "confirm", () => true);
+  const change = (position) => {
+    layout.value = position;
+    layout.dispatchEvent(new win.Event("change", { bubbles: true }));
+  };
+  assert.equal(layout.value, "single");
+  change("single");
+  assert.equal(manager.isSplitOpen(), false);
+  assert.equal(confirm.mock.callCount(), 0);
+  for (const position of ["bottom", "left"]) {
+    change(position);
+    assert.equal(manager.isSplitOpen(), true);
+    assert.equal(manager.settings.position, position);
+    assert.equal(layout.value, position);
+    assert.equal(confirm.mock.callCount(), 0);
+  }
+  change("single");
+  assert.equal(manager.isSplitOpen(), false);
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(layout.value, "single");
+});
+
 test("deleting custom rules clears only the draft for the deleted rule", async (t) => {
   const stored = {
     ...outputWindowDefaults(),
@@ -1036,7 +1112,15 @@ test("disabled custom filters remain visible and read-only without clearing save
   assert.equal(checkbox.closest(".output-rule").textContent, "Saved match (custom filters disabled by this game)");
   assert.equal(checkbox.closest("label").title, "^saved");
   assert.equal(doc.querySelector("#output-custom-rules button"), null);
-  assert.equal(doc.querySelector("#output-rule-form").classList.contains("hide"), true);
+  const form = doc.querySelector("#output-rule-form");
+  assert.equal(form.classList.contains("hide"), true);
+  doc.querySelector("#output-rule-name").value = "New filter";
+  doc.querySelector("#output-rule-pattern").value = "^new";
+  const match = t.mock.method(manager.runner, "match", async () => []);
+  doc.querySelector("#output-rule-test").click();
+  form.dispatchEvent(new doc.defaultView.Event("submit", { cancelable: true }));
+  assert.equal(match.mock.callCount(), 0);
+  assert.deepEqual(manager.settings.custom, [{ ...custom, ignoreCase: false }]);
   assert.deepEqual(manager.settings.selected, [custom.id]);
   await feed("saved output\n");
   assert.equal(manager.views.main.index.length, 1);

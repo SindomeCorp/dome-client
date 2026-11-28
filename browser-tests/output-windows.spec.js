@@ -2530,12 +2530,17 @@ test("deleting a custom filter resets only that filter's draft", async ({ page }
   await pattern.fill("[");
   await form.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.locator("#output-rule-error")).not.toBeEmpty();
+  await expect(form.getByRole("status")).toBeEmpty();
   await page.getByRole("button", { name: "Edit Beta" }).click();
   await expect(name).toBeFocused();
   await expect(page.locator("#output-rule-error")).toBeEmpty();
   await expect(pattern).toHaveValue("^beta");
+  await form.getByLabel("Sample text").fill("beta match\r\nmiss\rbeta again");
+  await form.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(form.getByRole("status")).toHaveText("✓ 1: beta match – 2: miss ✓ 3: beta again");
 
   await name.fill("Unsaved draft");
+  await expect(form.getByRole("status")).toBeEmpty();
   await page.getByRole("button", { name: "Delete Alpha" }).click();
   await expect(filters).toHaveText("Custom Filters [1/1]");
   await expect(name).toHaveValue("Unsaved draft");
