@@ -304,6 +304,59 @@ test("channel capture substitution distinguishes displayed text from command arg
     { message: "captures: missing or invalid typed capture" });
 });
 
+test("profile and action labels must be readable text and preserve the exact length limit", () => {
+  const copy = { id: "copy", label: "Copy", type: "client-action", action: "clipboard.copy", input: "target" };
+  const rule = { id: "marker", priority: 0, pattern: "x", captures: {}, actions: [copy] };
+  const profile = { id: "fixture", label: "Fixture", rules: ["marker"] };
+  const document = { version: 1, rules: [rule], profiles: [profile] };
+  const validateLabels = (label) => validateContextMenus({
+    ...document,
+    rules: [{ ...rule, actions: [{ ...copy, label }] }],
+    profiles: [{ ...profile, label }]
+  });
+  const longest = "é".repeat(120);
+  const valid = validateLabels(longest);
+  assert.equal(valid.profiles.get("fixture").label, longest);
+  assert.equal(valid.rules.get("marker").actions[0].label, longest);
+
+  const diagnostic = "expected readable text (1–120 characters)";
+  for (const label of ["", "   ", "x".repeat(121), 42, null, ["Copy"], "line\nbreak", "soft\u2028break"]) {
+    assert.throws(() => validateLabels(label), { message: "rules[0].actions[0].label: " + diagnostic });
+    assert.throws(() => validateContextMenus({ ...document, profiles: [{ ...profile, label }] }),
+      { message: "profiles[0].label: " + diagnostic });
+  }
+});
+
+test("configuration objects and identifiers reject partial matches and report the offending field", () => {
+  const rule = { id: "ref", priority: 1, pattern: "x", captures: {}, actions: [] };
+  const profile = { id: "valid_profile-2", label: "Fixture", rules: ["ref"] };
+  const document = { version: 1, rules: [rule], profiles: [profile] };
+  for (const value of [null, [], 0, true, "text"]) {
+    assert.throws(() => validateContextMenus(value), { message: "config: expected an object" });
+  }
+  for (const id of ["!ref", "ref!", "a".repeat(65)]) {
+    assert.throws(() => validateContextMenus({ ...document, rules: [{ ...rule, id }] }),
+      { message: "rules[0]: invalid or duplicate ID" });
+  }
+  assert.throws(() => validateContextMenus({ ...document, extra: true }), { message: "config.extra: unknown field" });
+  assert.equal(validateContextMenus(document).profiles.get(profile.id).id, profile.id);
+});
+
+test("capture values match the whole typed reference and compiled rules default to Unicode", () => {
+  for (const [type, value, invalid] of [["object-id", "#123", "prefix#123"], ["verb-name", "read_2", "!read_2"]]) {
+    const rule = { captures: { value: type } };
+    const action = { type: "game-command", segments: parseCommandTemplate("@show ${value}", rule.captures) };
+    assert.equal(interpolateCommand(action, rule, { value }), "@show " + value);
+    assert.throws(() => interpolateCommand(action, rule, { value: invalid }),
+      { message: "captures: missing or invalid typed capture" });
+  }
+  const rule = { id: "unicode", pattern: ".", captures: {}, priority: 0 };
+  const sample = "🧪";
+  const expected = [{ rule: "unicode", start: 0, end: 2, values: {}, text: sample }];
+  assert.deepEqual(matchContextRules(sample, [rule]), expected);
+  assert.deepEqual(matchContextRules(sample, compileContextRules([rule])), expected);
+});
+
 test("matching sorts by priority, match length, and supplied rule order", () => {
   const rules = compileContextRules([
     { id: "shorter", pattern: "#23", priority: 10, captures: {} },

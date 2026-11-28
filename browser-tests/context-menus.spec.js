@@ -2490,7 +2490,7 @@ test("context menus: the real client resolves overlapping matches by priority, l
   expect((await fixtureState(page)).commands).toEqual(connected.commands);
 });
 
-test("context menus: real Options reload rejects malformed capture declarations", async ({ page }) => {
+test("context menus: real Options reload rejects malformed capture declarations and labels", async ({ page }) => {
   const initial = await fixtureState(page);
   await page.goto("/?entry=real");
   await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
@@ -2543,6 +2543,11 @@ test("context menus: real Options reload rejects malformed capture declarations"
   config.rules[0].captures = { object: ["object-id"] };
   await reload();
   await expect(error).toContainText("rules[0].captures.object: expected a declared named group with a supported type");
+
+  config.rules[0].captures = { object: "object-id" };
+  config.rules[0].actions[0].label = "   ";
+  await reload();
+  await expect(error).toContainText("rules[0].actions[0].label: expected readable text");
   await expect(active).toHaveText("Active Profile: Local brackets (Override)");
   await closeOptions();
   await expect.poll(async () => {
