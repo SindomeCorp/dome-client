@@ -500,6 +500,8 @@ test("presentation tabs save independent secondary display settings and keep log
   await page.locator("#outfontsize-option input").fill("12");
   await page.locator("#outfontsize-option input").press("Tab");
   await page.locator("#button-client-options-close").click();
+  await expect(page.locator("#lineBuffer")).toHaveClass(/menloText/);
+  await expect(page.locator("#secondaryBuffer")).not.toHaveClass(/menloText/);
   await page.reload();
   await page.waitForFunction(() => window.outputTest);
   await page.evaluate(async () => {
@@ -1350,6 +1352,66 @@ test("panels pause independently and split settings survive a reload", async ({ 
   await page.waitForFunction(() => window.outputTest);
   await expect(page.locator("#output-workspace")).toHaveAttribute("data-position", "left");
   expect(await page.evaluate(() => window.outputTest.manager.history.length)).toBe(0);
+});
+
+test("Pause follows secondary header focus and pointer activity until the split closes", async ({ page }) => {
+  await page.goto("/?entry=real");
+  const main = page.getByRole("region", { name: "Main output", exact: true });
+  const secondary = page.getByRole("region", { name: "Secondary output window", exact: true });
+  const mainPause = page.locator("#button-auto-scroll");
+  const secondaryPause = secondary.locator("[data-output-pause=secondary]");
+  await page.getByRole("button", { name: "SPLIT", exact: true }).click();
+
+  await main.focus();
+  await secondary.getByRole("button", { name: "Close secondary output window" }).focus();
+  await page.getByRole("separator").press("ArrowRight");
+  await page.keyboard.press("Pause");
+  await expect(secondaryPause).toHaveAccessibleName("Resume secondary scrolling");
+  await expect(mainPause).toHaveAccessibleName("Pause main scrolling");
+  await page.keyboard.press("Pause");
+  await expect(secondaryPause).toHaveAccessibleName("Pause secondary scrolling");
+
+  await main.focus();
+  await secondaryPause.hover();
+  // Isolate pointer activation from the browser's normal focus change.
+  await page.evaluate(() => document.addEventListener("mousedown", (event) => event.preventDefault(), { once: true }));
+  await page.mouse.down();
+  try {
+    await expect(main).toBeFocused();
+    await page.keyboard.press("Pause");
+    await expect(secondaryPause).toHaveAccessibleName("Resume secondary scrolling");
+    await expect(mainPause).toHaveAccessibleName("Pause main scrolling");
+  } finally {
+    await page.locator("#inputBuffer").hover();
+    await page.mouse.up();
+  }
+
+  await page.getByRole("button", { name: "CLOSE SPLIT", exact: true }).click();
+  await page.getByRole("button", { name: "SPLIT", exact: true }).click();
+  const secondaryState = await secondaryPause.getAttribute("aria-label");
+  await page.locator("#inputBuffer").press("Pause");
+  await expect(mainPause).toHaveAccessibleName("Resume main scrolling");
+  await expect(secondaryPause).toHaveAccessibleName(secondaryState);
+});
+
+test("resizing the split fills its enlarged viewport without ResizeObserver", async ({ page }) => {
+  await page.addInitScript(() => { delete window.ResizeObserver; });
+  await page.goto("/");
+  await page.waitForFunction(() => window.outputTest);
+  await page.evaluate(() => window.outputTest.manager.updateSettings({
+    open: true, position: "bottom", secondarySize: 20, selected: ["team-chat"]
+  }));
+  await page.getByRole("button", { name: "Pause secondary scrolling", exact: true }).click();
+  await page.evaluate(() => window.outputTest.feed(Array.from({ length: 300 }, (_, index) =>
+    "[-][Team-Chat] row " + index + "\n").join("")));
+  const rows = page.getByRole("region", { name: "Secondary output", exact: true }).getByRole("listitem");
+  const mountedBefore = await rows.count();
+  expect(mountedBefore).toBeGreaterThan(0);
+
+  const divider = page.getByRole("separator");
+  await divider.press("End");
+  await expect(divider).toHaveAttribute("aria-valuenow", "85");
+  await expect.poll(() => rows.count()).toBeGreaterThan(mountedBefore);
 });
 
 test("output announcements keep queued lines separate and retain only recent text", async ({ page }) => {
