@@ -249,6 +249,7 @@ test("editor IDE save helpers cover prompt and failure branches", (t) => {
     getEditorValue: () => "content",
     getParserAnnotations: () => [
       { row: 0, column: 0, text: "MOO parser failed", type: "warning" },
+      null,
       { row: 4, column: 2, text: "Missing endif", type: "error" }
     ],
     parserBlockSave: true,
@@ -707,6 +708,8 @@ test("editor IDE save helpers preserve prompt and emit behavior", () => {
   };
   assert.equal(shouldPromptForVmsNote(tab, true), true);
   assert.equal(shouldPromptForVmsNote({ ...tab, vmsNote: "changed" }, true), false);
+  assert.equal(shouldPromptForVmsNote({ ...tab, vmsNote: "  " }, true), true);
+  assert.equal(shouldPromptForVmsNote(undefined, true), false);
   assert.equal(shouldPromptForVmsNote(tab, false), false);
 
   const dispatches = [];
@@ -745,6 +748,55 @@ test("editor IDE save helpers preserve prompt and emit behavior", () => {
     getEditorValue: () => null,
     tab
   }), false);
+});
+
+test("IDE save stops at a refused upload frame and saves only after an explicit retry", () => {
+  const tab = { id: 3, command: "@program", uploadCommand: "@program #12:look" };
+  const frames = ["@program #12:look", "content\n.", "fixture note"];
+  for (const rejected of [1, 2]) {
+    const attempted = [];
+    const saved = [];
+    const options = {
+      dispatchIde: (action) => saved.push(action),
+      getEditorValue: () => "content",
+      tab,
+      vmsNoteLine: "fixture note"
+    };
+    assert.equal(saveTab({
+      ...options,
+      emitInput(message) { attempted.push(message); return attempted.length <= rejected; }
+    }), false);
+    assert.deepEqual(attempted, frames.slice(0, rejected + 1));
+    assert.deepEqual(saved, []);
+
+    assert.equal(saveTab({
+      ...options,
+      emitInput(message) { attempted.push(message); return true; }
+    }), true);
+    assert.deepEqual(attempted, [...frames.slice(0, rejected + 1), ...frames]);
+    assert.deepEqual(saved, [{ type: "markDocumentSaved", id: 3, content: "content" }]);
+  }
+});
+
+test("IDE save applies the parser gate only to program uploads when enabled", () => {
+  let annotationReads = 0;
+  const parserError = { row: 0, column: 0, type: "error" };
+  const common = {
+    dispatchIde() {},
+    emitInput: () => true,
+    getEditorValue: () => "fixture content",
+    getParserAnnotations() { annotationReads++; return [parserError]; }
+  };
+  assert.equal(saveTab({
+    ...common,
+    tab: { id: 3, command: "@program", uploadCommand: "@program #12:look" }
+  }), true);
+  assert.equal(saveTab({
+    ...common,
+    parserBlockSave: true,
+    tab: { id: 4, command: "@scratch", uploadCommand: "@scratch fixture" }
+  }), true);
+  assert.equal(annotationReads, 0);
 });
 
 test("editor IDE keyboard helpers select shortcut commands", () => {

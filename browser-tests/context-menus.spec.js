@@ -1994,8 +1994,28 @@ test("context menus: real bundle staff selection opens the existing IDE without 
   });
   await ide.mouse.move(hoverPoint.x, hoverPoint.y);
   expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
-  await ide.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(async () => (await fixtureState(page)).commands.slice(initial.commands.length)).toEqual(["@scratch Temporary Scratch Pad", selected + "\n."]);
+  const save = ide.getByRole("button", { name: "Save", exact: true });
+  const uploads = async () => (await fixtureState(page)).commands.slice(initial.commands.length);
+  const header = "@scratch Temporary Scratch Pad";
+  await ide.evaluate(() => {
+    const original = window.uploadSocket;
+    window.fixtureScratchSocket = original;
+    window.uploadSocket = {
+      emit(event, message) {
+        original.emit(event, message);
+        window.uploadSocket = null;
+      }
+    };
+  });
+  await save.click();
+  await expect.poll(uploads).toEqual([header]);
+  await expect(ide.getByText("Unsaved", { exact: true })).toBeVisible();
+  await expect.poll(() => ide.evaluate(() => document.querySelector(".ace_editor")?.env.editor.getValue())).toBe(selected);
+
+  await ide.evaluate(() => { window.uploadSocket = window.fixtureScratchSocket; });
+  await save.click();
+  await expect.poll(uploads).toEqual([header, header, selected + "\n."]);
+  await expect(ide.getByText("Saved", { exact: true })).toBeVisible();
 });
 
 test("context menus: a background unsaved Scratchpad still warns on IDE close", async ({ page }) => {
