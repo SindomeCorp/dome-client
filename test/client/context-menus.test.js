@@ -781,6 +781,69 @@ test("window blur dismisses an output menu without taking focus or invoking its 
   assert.ok(detach.mock.calls.some(({ arguments: [name] }) => name === "blur"));
 });
 
+test("context menu keyboard navigation wraps and consumes only handled keys", async (t) => {
+  const config = referenceContextMenus();
+  config.rules[0].actions.push(
+    { id: "list", label: "List verb", type: "game-command", template: "@list ${object}:${verb}" },
+    { id: "show", label: "Show verb", type: "game-command", template: "@show ${object}:${verb}" }
+  );
+  const { controller, doc, window, sends } = await fixture(t, JSON.stringify(config));
+  const copy = t.mock.fn();
+  Object.defineProperty(window.navigator, "clipboard", { value: { writeText: copy } });
+  const advance = controlOutputTimers(t);
+  const output = doc.createElement("div");
+  const row = doc.createElement("div");
+  row.textContent = "Visible #123:look";
+  row.tabIndex = 0;
+  output.append(row);
+  doc.body.append(output);
+  controller.bindOutput(output, window);
+  await advance();
+  row.focus();
+
+  const menu = () => doc.querySelector("[role=menu]");
+  const bubbled = [];
+  doc.addEventListener("keydown", (event) => bubbled.push(event));
+  const press = (target, key, consumed, shiftKey = false) => {
+    const event = new window.KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, consumed, key);
+    assert.equal(bubbled.includes(event), !consumed, key + " propagation");
+  };
+  press(row, "F10", false);
+  press(row, "A", false, true);
+  assert.equal(menu(), null);
+  assert.equal(doc.activeElement, row);
+
+  press(row, "ContextMenu", true);
+  const [first, second, last] = menu().querySelectorAll("[role=menuitem]");
+  assert.equal(doc.activeElement, first);
+  press(first, "ArrowUp", true);
+  assert.equal(doc.activeElement, last);
+  press(last, "ArrowDown", true);
+  assert.equal(doc.activeElement, first);
+  press(first, "ArrowDown", true);
+  assert.equal(doc.activeElement, second);
+  press(second, "ArrowUp", true);
+  assert.equal(doc.activeElement, first);
+  press(first, "End", true);
+  assert.equal(doc.activeElement, last);
+  press(last, "Home", true);
+  assert.equal(doc.activeElement, first);
+  press(first, "a", false);
+  assert.equal(doc.activeElement, first);
+
+  press(first, "Tab", true);
+  assert.equal(menu(), null);
+  assert.equal(doc.activeElement, row);
+  press(row, "F10", true, true);
+  press(doc.activeElement, "Escape", true);
+  assert.equal(menu(), null);
+  assert.equal(doc.activeElement, row);
+  assert.equal(copy.mock.callCount(), 0);
+  assert.deepEqual(sends, []);
+});
+
 test("legacy output parser also supports ANSI-aware keyboard context menus", async (t) => {
   const { setupOutputParser } = await import("../../src/client/features/terminal/output-buffer.js");
   const { window: win } = new JSDOM("<div id='lineBuffer' tabindex='0'></div>", { url: "https://example.com" });
