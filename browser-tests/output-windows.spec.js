@@ -1742,6 +1742,7 @@ test("drag resizing and a paused variable-height anchor remain usable", async ({
 test("dragging the splitter tracks the chosen side and keeps the clamped size after reload", async ({ page }) => {
   const workspace = page.locator("#output-workspace");
   const divider = page.locator("#output-divider");
+  const input = page.locator("#inputBuffer");
   await workspace.evaluate((element) => { element.style.transform = "translate(12px, 14px)"; });
   const liveSize = () => workspace.evaluate((element) => {
     const value = element.style.getPropertyValue("--secondary-size");
@@ -1769,9 +1770,11 @@ test("dragging the splitter tracks the chosen side and keeps the clamped size af
       const middle = { x: split.x + split.width / 2, y: split.y + split.height / 2 };
       const x = horizontal ? bounds.x + bounds.width * fraction : middle.x;
       const y = horizontal ? middle.y : bounds.y + bounds.height * fraction;
+      await input.focus();
       await page.mouse.move(middle.x, middle.y);
       await page.mouse.down();
       try {
+        await expect(input).toBeFocused();
         await page.mouse.move(x, y, { steps: 3 });
         await expect.poll(liveSize).toBe(expectedSize);
         await expect(divider).toHaveAttribute("aria-valuenow", String(expectedSize));

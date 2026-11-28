@@ -184,6 +184,45 @@ test("pause, unread, row navigation and keyboard resizing are independent", asyn
   assert.equal(manager.client.clientOptionsOverlay.classList.contains("hide"), false);
 });
 
+test("split drag termination persists the latest size once before the next frame", async (t) => {
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    await t.test(end, async (t) => {
+      const { doc, manager, memory, storage, win } = await createOutputApp(t);
+      manager.updateSettings({ open: true, position: "left", secondarySize: 30 });
+      const divider = doc.querySelector("#output-divider");
+      const send = (type, clientX = 0) =>
+        divider.dispatchEvent(new win.MouseEvent(type, { bubbles: true, cancelable: true, clientX }));
+
+      // Exercise the fallback in a host without the optional pointer capture API.
+      Object.defineProperty(divider, "setPointerCapture", { value: undefined });
+      t.mock.method(manager.workspace, "getBoundingClientRect", () => new win.DOMRect(0, 0, 100, 80));
+      const schedule = t.mock.method(win, "requestAnimationFrame", () => 71);
+      const cancel = t.mock.method(win, "cancelAnimationFrame", () => {});
+      const save = t.mock.method(storage, "put");
+      send(end);
+      assert.equal(save.mock.callCount(), 0, "ending without an active drag must not store anything");
+
+      assert.equal(send("pointerdown"), false);
+      send("pointermove", 41);
+      send("pointermove", 50);
+      assert.equal(schedule.mock.callCount(), 1, "pointer moves in one frame must coalesce");
+      assert.equal(divider.getAttribute("aria-valuenow"), "30");
+      assert.equal(save.mock.callCount(), 0);
+
+      send(end);
+      assert.equal(cancel.mock.callCount(), 1);
+      assert.deepEqual(cancel.mock.calls[0].arguments, [71]);
+      assert.equal(divider.getAttribute("aria-valuenow"), "50");
+      assert.equal(memory.get("dc-output-windows").secondarySize, 50);
+      assert.equal(save.mock.callCount(), 1);
+      send("pointermove", 72);
+      send(end);
+      assert.equal(save.mock.callCount(), 1);
+      assert.equal(divider.getAttribute("aria-valuenow"), "50");
+    });
+  }
+});
+
 test("only main unread label width changes remeasure the toolbar", async (t) => {
   const { manager, doc, feed } = await createOutputApp(t);
   manager.updateSettings({ open: true, selected: ["team-chat"] });
