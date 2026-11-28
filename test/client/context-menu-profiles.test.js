@@ -314,6 +314,52 @@ test("registered Player JSON is the baseline, including edits and reloads, unles
   assert.equal(controller.active().profile.label, "Personal override");
 });
 
+test("a late profile file cannot replace a newer role or a reloaded document", { timeout: 5000 }, async (t) => {
+  const documents = await files();
+  let current = documents;
+  let delayed;
+  const { controller, window } = await app(t, async (ids) => {
+    if (delayed && ids?.[0] === "gm") {
+      delayed.entered.resolve();
+      return delayed.reply.promise;
+    }
+    return { documents: current.filter(({ id }) => !ids || ids.includes(id)), errors: [] };
+  });
+  const startGM = async () => {
+    const entered = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    delayed = { entered, reply };
+    const selection = controller.setServerProfile("gm");
+    await entered.promise;
+    delayed = null;
+    return { selection, reply };
+  };
+  const error = window.document.querySelector("#context-menu-error");
+  await controller.ready;
+
+  const obsoleteFailure = await startGM();
+  await controller.setServerProfile("programmer");
+  assert.equal(controller.active().profile.id, "programmer");
+  obsoleteFailure.reply.reject(new Error("Obsolete GM fetch failure"));
+  await obsoleteFailure.selection;
+  assert.equal(controller.active().profile.id, "programmer");
+  assert.equal(controller.active().source, "selected by server");
+  assert.equal(error.textContent, "");
+
+  const obsoleteSuccess = await startGM();
+  current = structuredClone(documents);
+  current.find(({ id }) => id === "gm").config.profiles[0].label = "Latest GM";
+  assert.equal(await controller.reload(JSON.stringify(controller.config)), true);
+  assert.equal(controller.active().profile.label, "Latest GM");
+  const revision = controller.revision;
+  obsoleteSuccess.reply.resolve({ documents: documents.filter(({ id }) => id === "gm"), errors: [] });
+  await obsoleteSuccess.selection;
+  assert.equal(controller.active().profile.label, "Latest GM");
+  assert.equal(controller.active().source, "selected by server");
+  assert.equal(controller.revision, revision);
+  assert.equal(error.textContent, "");
+});
+
 test("failed reload applies the latest recognized OOB choice while preserving override, reset and snapshot", async (t) => {
   const documents = await files();
   const requests = [];
