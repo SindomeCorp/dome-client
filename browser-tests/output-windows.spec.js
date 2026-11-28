@@ -1236,6 +1236,72 @@ test("Find works with splits disabled and does not reannounce old output", async
   await expect(page.locator("#lineBuffer")).not.toHaveAttribute("aria-live");
 });
 
+test("real Clear Buffer confirms only at narrow widths and resets both output panes", async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 720 });
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Player Filters/ }).click();
+  await page.getByLabel("Grid Output", { exact: true }).check();
+  await page.locator("#button-client-options-close").click();
+  await page.locator("#button-output-split").click();
+  const feed = (text) => page.request.post("/fixture/data", { data: { text } });
+  await feed("old main line\r\n[g] old secondary line\r\n");
+  const main = page.locator("#lineBuffer");
+  const secondary = page.locator("#secondaryBuffer");
+  const clear = page.locator("#button-clear-buffer");
+  const overlay = page.getByRole("dialog", { name: "Clear Buffer?" });
+  const expectRetained = async () => {
+    await expect(main).toContainText("old main line");
+    await expect(secondary).toContainText("old secondary line");
+  };
+  await expectRetained();
+  await clear.click();
+  await expect(overlay).toBeVisible();
+  await expectRetained();
+  await overlay.getByRole("heading").click();
+  await expect(overlay).toBeVisible();
+  await overlay.getByRole("button", { name: "Cancel" }).click();
+  await expect(overlay).toBeHidden();
+  await expectRetained();
+
+  await clear.click();
+  await page.keyboard.press("x");
+  await expect(overlay).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(overlay).toBeHidden();
+  await expectRetained();
+  await clear.click();
+  await overlay.click({ position: { x: 12, y: 12 } });
+  await expect(overlay).toBeHidden();
+  await expectRetained();
+
+  const color = (row) => row.evaluate((element) => window.getComputedStyle(element.querySelector("span") || element).color);
+  const plainColor = await color(main.locator("[data-output-id]").filter({ hasText: "old main line" }));
+  await feed("\u001b[31mready to clear\r\nunfinished fragment");
+  const colored = main.locator("[data-output-id]").filter({ hasText: "ready to clear" });
+  await expect(colored).toBeVisible();
+  expect(await color(colored)).not.toBe(plainColor);
+  await clear.click();
+  await overlay.getByRole("button", { name: "Clear Buffer", exact: true }).click();
+  await expect(overlay).toBeHidden();
+  await expect(main.locator("[data-output-id]")).toHaveCount(0);
+  await expect(secondary.locator("[data-output-id]")).toHaveCount(0);
+
+  await feed("fresh main line\r\n[g] fresh secondary line\r\n");
+  await expect(main.locator("[data-output-id]")).toHaveText(["fresh main line"]);
+  expect(await color(main.locator("[data-output-id]"))).toBe(plainColor);
+  await expect(secondary).toContainText("fresh secondary line");
+  await page.setViewportSize({ width: 768, height: 720 });
+  await clear.click();
+  await expect(overlay).toBeHidden();
+  await expect(main.locator("[data-output-id]")).toHaveCount(0);
+  await expect(secondary.locator("[data-output-id]")).toHaveCount(0);
+});
+
 test("unified download includes offscreen history once in arrival order", async ({ page }) => {
   await page.evaluate(() => {
     window.outputTest.manager.updateSettings({ open: true, selected: ["team-chat"] });

@@ -3580,7 +3580,8 @@ test("real command history search recalls and edits commands without sending the
   const input = page.locator("#inputBuffer");
   const overlay = page.getByRole("dialog", { name: "Command History Search" });
   const query = overlay.getByRole("textbox", { name: "Search command history" });
-  const results = overlay.getByRole("listitem");
+  const resultList = overlay.getByRole("list", { name: "History search results" });
+  const results = resultList.getByRole("listitem");
   const active = overlay.locator("li[aria-selected=true]");
   const dispatch = (target, key, options = {}) => target.evaluate((element, { key, ...modifiers }) =>
     element.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers })), { key, ...options });
@@ -3593,7 +3594,7 @@ test("real command history search recalls and edits commands without sending the
     expect(await dispatch(input, "r", { ctrlKey: true, [modifier]: true })).toBe(true);
   }
   await expect(overlay).toBeHidden();
-  await input.press("Control+r");
+  expect(await dispatch(input, "R", { ctrlKey: true })).toBe(false);
   await expect(query).toBeFocused();
   await expect(results).toHaveText(["say other", "pose alphabet", "say Alpha", "look"]);
   expect(await dispatch(query, "r", { ctrlKey: true })).toBe(true);
@@ -3610,7 +3611,7 @@ test("real command history search recalls and edits commands without sending the
   await expect(active).toHaveText("pose alphabet");
 
   await query.fill("unmatched query");
-  await expect(results).toHaveCount(0);
+  await expect(resultList).toBeEmpty();
   await expect(overlay.getByText("No matching commands.")).toBeVisible();
   await query.press("ArrowDown");
   expect(await dispatch(query, "Enter")).toBe(false);
