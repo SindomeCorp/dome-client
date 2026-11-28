@@ -3241,6 +3241,59 @@ test("the real IDE replaces blocked Save markers and clears them on expiry and c
   expect((await fixtureState(page)).commands).toEqual(initial.commands);
 });
 
+test("the real IDE can discard and reopen a property editor while preserving a dirty program", async ({ page }) => {
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real&ed=ide");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  const commands = async () => (await fixtureState(page)).commands.slice(initial.commands.length);
+  const opened = page.waitForEvent("popup");
+  await socketFeed(page, "#$# edit name: Keep fixture upload: @program #12:keep\r\nreturn 1;\r\n.\r\n");
+  const ide = await opened;
+  const editor = ide.locator(".ace_editor:visible");
+  const editorText = () => editor.evaluate((element) => element.env.editor.getValue());
+  await expect.poll(editorText).toBe("return 1;");
+  await editor.evaluate((element) => element.env.editor.setValue("return 2;", -1));
+
+  const openProperty = (buffer) => socketFeed(page,
+    `#$# edit name: Property fixture upload: @set-note-text #12.preview\r\n${buffer}\r\n.\r\n`);
+  await openProperty("original fixture property");
+  await expect.poll(editorText).toBe("original fixture property");
+  await editor.evaluate((element) => {
+    const ace = element.env.editor;
+    window.closedPropertyEditor = ace;
+    ace.setValue("discarded fixture property", -1);
+  });
+
+  const close = ide.getByRole("button", { name: "Close Property fixture", exact: true });
+  const closeWith = async (response) => {
+    const waiting = ide.waitForEvent("dialog");
+    const clicking = close.click();
+    const dialog = await waiting;
+    await dialog[response]();
+    await clicking;
+    expect(dialog.message()).toContain("unsaved changes");
+  };
+  await closeWith("dismiss");
+  await expect.poll(editorText).toBe("discarded fixture property");
+  expect(await ide.evaluate(() => Boolean(window.closedPropertyEditor.destroyed))).toBe(false);
+
+  await closeWith("accept");
+  await expect(close).toHaveCount(0);
+  const keep = ide.getByRole("tab", { name: /Keep fixture/ });
+  await expect(keep).toHaveAttribute("aria-selected", "true");
+  await expect.poll(editorText).toBe("return 2;");
+  expect(await ide.evaluate(() => window.closedPropertyEditor.destroyed)).toBe(true);
+  expect(await commands()).toEqual([]);
+
+  await openProperty("fresh fixture property");
+  await expect.poll(editorText).toBe("fresh fixture property");
+  expect(await editor.evaluate((element) => element.env.editor !== window.closedPropertyEditor)).toBe(true);
+  await keep.click();
+  await expect.poll(editorText).toBe("return 2;");
+  await ide.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(commands).toEqual(["@program #12:keep", "return 2;\n."]);
+});
+
 test("the real IDE browses and edits object verbs and properties through the fixture transport", async ({ page }) => {
   await page.context().route("**/editor/ide/", async (route) => {
     const url = new URL(route.request().url());
@@ -3756,7 +3809,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
   const before = (await fixtureState(page)).commands.length;
   const opened = page.waitForEvent("popup");
-  await socketFeed(page, "#$# edit name: hover fixture upload: @program #12:look\r\nthis:preview();\r\n$tools.label;\r\n#17.label;\r\n#18.missing;\r\nreturn 1;\r\n.\r\n");
+  await socketFeed(page, "#$# edit name: hover fixture upload: @program #12:look\r\nthis:preview();\r\n$tools.label;\r\n#17.label;\r\n#18.missing;\r\n#19.pending;\r\nreturn 1;\r\n.\r\n");
   const ide = await opened;
   const editor = ide.locator(".ace_editor:visible");
   await expect(editor).toBeVisible();
@@ -3807,7 +3860,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   const expected = "Fixture property\n0\n\nfalse";
   await expect(overlay).toContainText("#17.label");
   await expect.poll(rendered).toBe(expected);
-  await hoverCode(4, 3);
+  await hoverCode(5, 3);
   await expect(overlay).toHaveCount(0);
   await hoverCode(1, 9);
   await expect.poll(rendered).toBe(expected);
@@ -3832,6 +3885,20 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await hoverCode(3, 6);
   await expect(overlay).toContainText("#18.missing");
   await expect(overlay.locator("pre")).toBeEmpty();
+
+  const pending = "#$# SDWC%%PROP-OVERLAY%%#19%%pending";
+  const previousRequests = [verbRequest, propertyRequest, numericRequest, missingRequest];
+  await hoverCode(4, 6);
+  await expect.poll(commands).toEqual([...previousRequests, pending]);
+  await expect(overlay).toContainText("Loading...");
+  const previousX = (await overlay.boundingBox()).x;
+  await hoverCode(4, 7);
+  await expect.poll(async () => (await overlay.boundingBox()).x).toBeGreaterThan(previousX);
+  await hoverCode(5, 3);
+  await expect(overlay).toHaveCount(0);
+  await hoverCode(4, 6);
+  await expect.poll(commands).toEqual([...previousRequests, pending, pending]);
+  await expect(overlay).toContainText("#19.pending");
   const editorText = () => editor.evaluate((element) => element.env.editor.getValue());
   await socketFeed(page, "#$# edit name: second hover fixture upload: @program #13:another\r\nreturn 2;\r\n.\r\n");
   await expect.poll(editorText).toBe("return 2;");
@@ -3848,7 +3915,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await ide.keyboard.press("Control+BracketLeft");
   await expect.poll(editorText).toContain("this:preview();");
   await expect(overlay).toHaveCount(0);
-  expect(await commands()).toEqual([verbRequest, propertyRequest, numericRequest, missingRequest]);
+  expect(await commands()).toEqual([...previousRequests, pending, pending]);
 });
 
 test("the real IDE shortcut guide keeps editing shortcuts from reaching the document", async ({ page }) => {

@@ -547,6 +547,48 @@ test("EditorIDE does not pin browser tabs when browser features are disabled", a
   assert.deepEqual(getTabs(window), ["Look", "Name"]);
 });
 
+test("EditorIDE detaches a closed plain editor's hover listener without disturbing the active editor", async (t) => {
+  const { window, emit } = await renderEditorIde(t, {
+    "data-ide-object-browser-enabled": "false",
+    "data-ide-property-browser-enabled": "false"
+  });
+  const property = { editorName: "Name", uploadCommand: "@edit #12.name", buffer: "old name" };
+  await openTab(window, property);
+  const [plain] = globalThis.__editorIdeAceEditors;
+  assert.equal(plain.session.mode, "ace/mode/text");
+  const detach = t.mock.method(plain.node, "removeEventListener");
+
+  await openTab(window, {
+    editorName: "Look", uploadCommand: "@program #12:look", buffer: "return this:foo();"
+  });
+  const [, activeEditor] = globalThis.__editorIdeAceEditors;
+  const hover = () => act(async () => {
+    activeEditor.emitEditorEvent("mousemove", {
+      getDocumentPosition: () => ({ row: 0, column: 13 }),
+      domEvent: { clientX: 10, clientY: 20 }
+    });
+  });
+  const overlay = () => window.document.querySelector(".sdwc-hover-overlay");
+  await hover();
+  assert.ok(overlay());
+  await click(window, window.document.querySelector("button[aria-label='Close Name']"));
+  assert.equal(plain.destroyed, true);
+  assert.equal(activeEditor.destroyed, false);
+  assert.ok(!plain.node.isConnected);
+  assert.equal(detach.mock.calls.filter(({ arguments: [type] }) => type === "mouseleave").length, 1);
+  assert.ok(overlay());
+  await hover();
+  assert.deepEqual(emit.mock.calls.map(({ arguments: args }) => args), [
+    ["input", "#$# SDWC%%VERB-OVERLAY%%#12%%foo"]
+  ]);
+  await openTab(window, { ...property, buffer: "new name" });
+  const [, , reopened] = globalThis.__editorIdeAceEditors;
+  assert.notEqual(reopened.node, plain.node);
+  assert.equal(reopened.getValue(), "new name");
+  assert.equal(activeEditor.getValue(), "return this:foo();");
+  assert.equal(overlay(), null);
+});
+
 test("EditorIDE closes browser panels without destroying editable documents", async (t) => {
   const { window, emit } = await renderEditorIde(t);
 
@@ -752,7 +794,7 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
   await openTab(window, {
     editorName: "Look",
     uploadCommand: "@program #12:look",
-    buffer: "return this:foo();"
+    buffer: "return this:foo();\n$tools.label;"
   });
   const editor = globalThis.__editorIdeAceEditors[0];
 
@@ -767,6 +809,11 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
     "input",
     "#$# SDWC%%VERB-OVERLAY%%#12%%foo"
   ]);
+  const position = () => {
+    const { left, top } = window.document.querySelector(".sdwc-hover-overlay").style;
+    return [left, top];
+  };
+  assert.deepEqual(position(), ["22px", "32px"]);
 
   await postIdeMessage(window, {
     type: "ide-verb-overlay",
@@ -795,6 +842,16 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
   );
   assert.equal(overlayRequests.length, 1);
   assert.match(window.document.body.textContent, /line one\s+line two/);
+  assert.deepEqual(position(), ["42px", "52px"]);
+
+  await act(async () => {
+    editor.emitEditorEvent("mousemove", {
+      getDocumentPosition: () => ({ row: 1, column: 8 }),
+      domEvent: { clientX: 0, clientY: 0 }
+    });
+  });
+  assert.deepEqual(emit.mock.calls.at(-1).arguments, ["input", "#$# SDWC%%PROP-OVERLAY%%$tools%%label"]);
+  assert.deepEqual(position(), ["12px", "12px"]);
 });
 
 test("EditorIDE does not request hover overlays when disabled", async (t) => {
