@@ -6,7 +6,7 @@ import { setupOutputToolbar } from "../../src/client/features/output-windows/too
 import { VirtualOutputView } from "../../src/client/features/output-windows/virtual-view.js";
 import { recordText } from "../../src/client/features/output-windows/history.js";
 import { exportSnapshot } from "../../src/client/features/output-windows/history-tools.js";
-import { clearClientBuffer } from "../../src/client/features/terminal/button-workflows.js";
+import { bindToggleOverlayButton, clearClientBuffer } from "../../src/client/features/terminal/button-workflows.js";
 import { buildExportPayload, importClientOptionsJson } from "../../src/client/features/options/client-options-import-export-ui.js";
 import { copyOutputSelection } from "../../src/client/features/output-windows/selection.js";
 import { outputWindowDefaults } from "../../src/shared/output-windows.js";
@@ -335,6 +335,18 @@ test("custom filter preview skips invalid drafts and clears feedback when editin
   assert.equal(result.textContent, "");
   assert.equal(doc.querySelector("#output-rule-save").textContent, "Add filter");
   assert.equal(manager.settings.custom[0].name, "Example");
+
+  doc.querySelector("[aria-label='Edit Example']").click();
+  preview.click();
+  const older = match.mock.calls.at(-1).arguments[2].signal;
+  preview.click();
+  const newer = match.mock.calls.at(-1).arguments[2].signal;
+  assert.equal(older.aborted, true, "retesting supersedes the previous preview");
+  assert.equal(newer.aborted, false);
+  doc.querySelector("[aria-label='Edit Example']").click();
+  assert.equal(newer.aborted, true, "opening a saved draft discards its previous preview");
+  await Promise.resolve();
+  assert.equal(result.textContent, "");
 });
 
 test("output layout controls open, reposition, and close without prompting while already single", async (t) => {
@@ -1099,6 +1111,16 @@ test("output filter focus follows the exact checkbox through repeated refreshes"
   layout.focus();
   manager.updateSettings({ position: "left" });
   assert.equal(doc.activeElement, layout);
+
+  const custom = { id: "custom-focus", name: "Saved filter", pattern: "^saved" };
+  manager.updateSettings({ custom: [custom] });
+  doc.querySelector("[data-filter-group=custom]").click();
+  const removed = doc.querySelector("[data-output-rule-id=custom-focus]");
+  removed.focus();
+  assert.equal(doc.activeElement, removed);
+  assert.doesNotThrow(() => manager.importSettings(outputWindowDefaults()));
+  assert.equal(removed.isConnected, false);
+  assert.equal(doc.activeElement, doc.body);
 });
 
 test("disabled custom filters remain visible and read-only without clearing saved rules", async (t) => {
@@ -1125,6 +1147,55 @@ test("disabled custom filters remain visible and read-only without clearing save
   await feed("saved output\n");
   assert.equal(manager.views.main.index.length, 1);
   assert.equal(manager.views.secondary.index.length, 0);
+});
+
+test("output filter groups reset to Player only when the Options overlay opens", async (t) => {
+  const { doc } = await createOutputApp(t);
+  const button = doc.querySelector("#button-client-options");
+  const overlay = doc.querySelector("#client-options-overlay");
+  const custom = doc.querySelector("[data-filter-group=custom]");
+  const player = doc.querySelector("[data-filter-group=player]");
+  bindToggleOverlayButton({ button, overlay });
+
+  button.click();
+  assert.equal(overlay.classList.contains("hide"), false);
+  custom.click();
+  assert.equal(custom.getAttribute("aria-selected"), "true");
+  assert.equal(doc.querySelectorAll("#output-presets .output-rule").length, 0);
+  button.click();
+  assert.equal(overlay.classList.contains("hide"), true);
+  assert.equal(custom.getAttribute("aria-selected"), "true");
+  button.click();
+  assert.equal(overlay.classList.contains("hide"), false);
+  assert.equal(player.getAttribute("aria-selected"), "true");
+  assert.equal(custom.getAttribute("aria-selected"), "false");
+});
+
+test("custom filter IDs can be assigned without randomUUID and deletion names the saved rule", async (t) => {
+  const { doc, win, manager } = await createOutputApp(t);
+  Object.defineProperty(win.crypto, "randomUUID", { value: undefined, configurable: true });
+  const prompt = t.mock.method(win, "confirm", () => false);
+  const form = doc.querySelector("#output-rule-form");
+  doc.querySelector("[data-filter-group=custom]").click();
+  doc.querySelector("#output-rule-name").value = "Fallback rule";
+  doc.querySelector("#output-rule-pattern").value = "^fallback";
+  form.dispatchEvent(new win.Event("submit", { cancelable: true }));
+  const [saved] = manager.settings.custom;
+  assert.ok(saved, "saving still works when randomUUID is absent");
+  assert.match(saved.id, /^custom-\d+-[a-z0-9]+$/);
+  const row = doc.querySelector("#output-custom-rules .output-rule");
+  assert.equal(row.textContent.includes("disabled by this game"), false);
+  const edit = row.querySelector("[aria-label='Edit Fallback rule']");
+  assert.equal(edit.classList.contains("btn-xs"), true);
+  const remove = row.querySelector("[aria-label='Delete Fallback rule']");
+  assert.equal(remove.classList.contains("btn-xs"), true);
+  remove.click();
+  assert.deepEqual(prompt.mock.calls[0].arguments, ["Delete the custom filter “Fallback rule”?"]);
+  assert.equal(manager.settings.custom[0].id, saved.id);
+
+  doc.querySelector("[data-filter-group=player]").click();
+  assert.equal(doc.querySelectorAll("#output-presets .output-rule button").length, 0);
+  assert.equal(doc.querySelector("#output-presets").textContent.includes("disabled by this game"), false);
 });
 
 test("filter groups sort by name without changing saved selections or custom rule order", async (t) => {

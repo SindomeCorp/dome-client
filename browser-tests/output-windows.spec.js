@@ -2719,6 +2719,37 @@ test("real Options keyboard navigation retains checkbox focus and announces the 
   await expect(presetsPanel).toHaveAccessibleName("Player Filters [0/1]");
 });
 
+test("real Options reopens on Player filters and preserves scroll while refreshing a checkbox", async ({ page }) => {
+  await page.setViewportSize({ width: 470, height: 620 });
+  await page.goto("/?entry=real");
+  const options = page.locator("#button-client-options");
+  const close = page.locator("#button-client-options-close");
+  const player = page.getByRole("tab", { name: /^Player Filters/ });
+  const gm = page.getByRole("tab", { name: /^GM Filters/ });
+  const custom = page.getByRole("tab", { name: /^Custom Filters/ });
+  await options.click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await gm.click();
+
+  const well = page.locator("#client-options-overlay .well");
+  const filter = page.locator("#output-presets").getByRole("checkbox").last();
+  await filter.focus();
+  await expect(filter).toBeFocused();
+  expect(await well.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await well.evaluate((element) => { element.scrollTop = 0; });
+  await page.keyboard.press("Space");
+  await expect(filter).toBeChecked();
+  await expect(filter).toBeFocused();
+  expect(await well.evaluate((element) => element.scrollTop)).toBe(0);
+
+  await custom.click();
+  await expect(custom).toHaveAttribute("aria-selected", "true");
+  await close.click();
+  await options.click();
+  await expect(player).toHaveAttribute("aria-selected", "true");
+  await expect(gm).toHaveText("GM Filters [1/33]");
+});
+
 async function observeWindowFocusRequests(page) {
   // Browser window managers can ignore a request to raise a window.
   await page.evaluate(() => {
