@@ -2263,6 +2263,68 @@ test("downloaded media previews work independently and load only when opened", a
   await expect(page.locator("video")).toHaveCount(0);
 });
 
+test("real custom filter Test ignores results from a discarded draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    const held = new WeakMap();
+    const post = window.Worker.prototype.postMessage;
+    const listen = window.Worker.prototype.addEventListener;
+    window.Worker.prototype.postMessage = function (message, ...args) {
+      if (message.lines?.includes("STALE sample")) held.set(this, message.id);
+      return post.call(this, message, ...args);
+    };
+    window.Worker.prototype.addEventListener = function (type, listener, options) {
+      if (type !== "message") return listen.call(this, type, listener, options);
+      return listen.call(this, type, (event) => {
+        if (event.data.id === held.get(this) && Array.isArray(event.data.matches)) {
+          held.delete(this);
+          window.holdFilterReply(() => listener(event));
+        } else listener(event);
+      }, options);
+    };
+  });
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Custom Filters/ }).click();
+  const form = page.locator("#output-rule-form");
+  const name = form.getByLabel("Name", { exact: true });
+  const pattern = form.getByLabel("Pattern (without / delimiters)");
+  const sample = form.getByLabel("Sample text");
+  const result = form.getByRole("status");
+
+  await name.fill("Saved rule");
+  await pattern.fill("^STALE");
+  await form.getByRole("button", { name: "Add filter" }).click();
+  await page.getByRole("button", { name: "Edit Saved rule" }).click();
+  await sample.fill("STALE sample");
+  const states = await form.evaluate(async (element) => {
+    const result = element.querySelector("#output-rule-test-result");
+    const completed = new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("Filter test fixture did not receive a reply")), 3000);
+      window.holdFilterReply = (release) => { window.clearTimeout(timer); resolve(release); };
+    });
+    element.querySelector("#output-rule-test").click();
+    const release = await completed;
+    const beforeCancel = result.textContent;
+    element.querySelector("#output-rule-cancel").click();
+    release();
+    await Promise.resolve();
+    return [beforeCancel, result.textContent];
+  });
+  expect(states).toEqual(["Testing…", ""]);
+  await expect(form.getByRole("button", { name: "Add filter" })).toBeVisible();
+  await name.fill("Next rule");
+  await pattern.fill("^READY");
+  await sample.fill("miss\nREADY sample");
+  await form.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(result).toHaveText("– 1: miss ✓ 2: READY sample");
+  await sample.fill("changed sample");
+  await expect(result).toBeEmpty();
+});
+
 test("Player, GM, Coder, and Custom filter views retain selections across groups", async ({ page }) => {
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
