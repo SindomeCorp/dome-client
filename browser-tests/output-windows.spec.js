@@ -2518,6 +2518,57 @@ test("mouse drag and wheel selection crosses unmounted history without losing co
   await copyThroughNativeEvent(page, expected.text);
 });
 
+test("real detached scrollback collapses retained previews but expands newly arriving previews", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.context().route("https://media.example/replay-*.png", (route) => route.fulfill({
+    contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>"
+  }));
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  await page.locator("#button-output-split").click();
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await page.locator("#imageview-option").getByRole("button", { name: "Yes", exact: true }).click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByLabel("Grid Output", { exact: true }).check();
+  await page.locator("#button-client-options-close").click();
+
+  const feed = async (name) => {
+    const response = await page.request.post("/fixture/data", { data: { text: "[g] https://media.example/replay-" + name + ".png\n" } });
+    expect(response.ok()).toBe(true);
+  };
+  const dock = page.locator("#secondaryBuffer");
+  const before = (buffer) => buffer.getByRole("listitem").filter({ hasText: "replay-before.png" });
+  const after = (buffer) => buffer.getByRole("listitem").filter({ hasText: "replay-after.png" });
+  const preview = (row) => row.getByRole("button", { name: "Toggle media preview" });
+  await feed("before");
+  await expect(preview(before(dock))).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Pause secondary scrolling", exact: true }).click();
+  const filler = Array.from({ length: 250 }, (_, index) => "[g] filler " + index).join("\n") + "\n";
+  expect((await page.request.post("/fixture/data", { data: { text: filler } })).ok()).toBe(true);
+  await feed("unseen");
+  const unseen = (buffer) => buffer.getByRole("listitem").filter({ hasText: "replay-unseen.png" });
+  await expect(before(dock)).toHaveAttribute("aria-setsize", "252");
+  await expect(unseen(dock)).toHaveCount(0);
+  const companion = await popOut(page);
+  const detached = companion.locator("#secondaryBuffer");
+  await expect(preview(before(detached))).toHaveAttribute("aria-expanded", "false");
+  await expect(before(detached).locator("img")).toHaveCount(0);
+  await expect(unseen(detached)).toHaveCount(0);
+  await companion.getByRole("button", { name: "Resume secondary scrolling", exact: true }).click();
+  await expect(preview(unseen(detached))).toHaveAttribute("aria-expanded", "false");
+  await expect(unseen(detached).locator("img")).toHaveCount(0);
+  await feed("after");
+  await expect(preview(after(detached))).toHaveAttribute("aria-expanded", "true");
+  await expect(after(detached).locator("img")).toHaveCount(1);
+  await redockCompanion(companion);
+  await expect(preview(unseen(dock))).toHaveAttribute("aria-expanded", "false");
+  await expect(preview(after(dock))).toHaveAttribute("aria-expanded", "false");
+  await preview(after(dock)).click();
+  await expect(after(dock).locator("img")).toHaveCount(1);
+});
+
 test("presentation changes preserve active selection and redraw existing previews once unselected", async ({ page }) => {
   await page.route("https://media.example/presentation.png", (route) => route.fulfill({
     contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>"

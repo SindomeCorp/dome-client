@@ -1383,6 +1383,160 @@ test("a pruned virtual jump target leaves live output following and unhighlighte
   assert.equal(view.paused, true);
 });
 
+test("virtual rows expose list positions, honor the preview boundary, and retire media without reopening it", async (t) => {
+  const { manager, client, feed } = await createOutputApp(t);
+  const view = manager.views.main;
+  Object.defineProperty(view.element, "clientWidth", { value: 320, configurable: true });
+  client.preferences.imagePreview = true;
+  const cutoff = manager.history.next;
+  view.collapsePreviewsThrough = cutoff;
+  await feed("https://youtu.be/abcdefghijk\nhttps://youtu.be/lmnopqrstuv\nplain retained row\n");
+  const row = (id) => view.rows.querySelector(`[data-output-id="${id}"]`);
+  const control = (id) => row(id).querySelector("[data-output-media]");
+  const verifyList = () => {
+    assert.deepEqual([...view.rows.querySelectorAll("[data-output-id]")].map((element) => [
+      element.getAttribute("role"), element.getAttribute("aria-posinset"), element.getAttribute("aria-setsize"), element.tabIndex
+    ]), [["listitem", "1", "3", -1], ["listitem", "2", "3", -1], ["listitem", "3", "3", -1]]);
+  };
+  verifyList();
+  assert.equal(control(cutoff).getAttribute("aria-expanded"), "false");
+  assert.equal(control(cutoff + 1).getAttribute("aria-expanded"), "true");
+  assert.equal(row(cutoff + 1).querySelector("iframe").getAttribute("width"), "300");
+  const old = row(cutoff + 1);
+  view.releaseAll();
+  assert.equal(old.isConnected, false);
+  assert.equal(manager.history.get(cutoff + 1).collapsed, true);
+  assert.equal(manager.history.get(cutoff + 2).collapsed, undefined);
+  view.render();
+  verifyList();
+  assert.equal(control(cutoff + 1).getAttribute("aria-expanded"), "false");
+  assert.equal(row(cutoff + 1).querySelector("iframe"), null);
+
+  Object.defineProperty(view.element, "clientWidth", { value: 0, configurable: true });
+  await feed("https://youtu.be/wxyzabcdefg\n");
+  assert.equal(row(cutoff + 3).querySelector("iframe").getAttribute("width"), "560");
+});
+
+test("virtual rows retain unchanged Find highlights and clear them when the result moves", async (t) => {
+  const { manager, client, feed } = await createOutputApp(t);
+  client.preferences.imagePreview = false;
+  const prefix = "https://media.example/find.png ";
+  await feed(prefix + "\u001b[31msp\u001b[32mlit\u001b[0m result\nsecond result\nabcdefghijklmnopqrstuvwxyz\n");
+  const view = manager.views.main;
+  const first = view.index.at(0).id;
+  const second = view.index.at(1).id;
+  const third = view.index.at(2).id;
+  const row = (id) => view.rows.querySelector(`[data-output-id="${id}"]`);
+  assert.equal(view.jump(first, { start: prefix.length, length: 5 }), true);
+  view.render();
+  const initialMarks = [...row(first).querySelectorAll("mark")];
+  assert.deepEqual(initialMarks.map((mark) => mark.textContent), ["sp", "lit"]);
+  assert.equal(row(first).querySelector("button mark"), null);
+  view.render();
+  const retainedMarks = row(first).querySelectorAll("mark");
+  assert.equal(retainedMarks.length, initialMarks.length);
+  initialMarks.forEach((mark, index) => assert.equal(retainedMarks[index], mark));
+  assert.equal(view.jump(second, { start: 7, length: 6 }), true);
+  view.render();
+  assert.equal(row(first).querySelector("mark"), null);
+  assert.equal(row(second).querySelector("mark").textContent, "result");
+  assert.equal(view.jump(third, { start: 1, length: 23 }), true);
+  view.render();
+  assert.equal(row(third).querySelector("mark").textContent, "bcdefghijklmnopqrstuvwx");
+  assert.equal(view.jump(third, { start: 12, length: 3 }), true);
+  view.render();
+  assert.equal(row(third).querySelector("mark").textContent, "mno");
+  view.highlight = null;
+  view.render();
+  assert.equal(view.rows.querySelector("mark"), null);
+});
+
+test("virtual rows sync horizontal position only within the same nowrap block", async (t) => {
+  const { manager, client, win, feed } = await createOutputApp(t);
+  client.preferences.sdwcNowrapBlocks = true;
+  await feed("#$# SDWC-START-NOWRAP\nfirst group row\nsecond group row\n#$# SDWC-END-NOWRAP\nindependent row\n");
+  const [first, second, independent] = manager.views.main.rows.querySelectorAll("[data-output-id]");
+  first.scrollLeft = 38;
+  first.dispatchEvent(new win.Event("scroll"));
+  assert.equal(second.scrollLeft, 38);
+  assert.equal(independent.scrollLeft, 0);
+  second.dispatchEvent(new win.Event("scroll"));
+  assert.equal(second.dataset.syncedScroll, undefined);
+  second.scrollLeft = 71;
+  second.dispatchEvent(new win.Event("scroll"));
+  assert.equal(first.scrollLeft, 71);
+  first.dispatchEvent(new win.Event("scroll"));
+  manager.views.main.render();
+  assert.equal(first.dataset.syncedScroll, undefined);
+  assert.equal(second.dataset.syncedScroll, undefined);
+  assert.equal(independent.scrollLeft, 0);
+});
+
+test("virtual rows retire distant selection spacers when the selection clears or presentation changes", async (t) => {
+  const { manager, doc, feed } = await createOutputApp(t);
+  const view = manager.views.main;
+  Object.defineProperty(view.element, "clientHeight", { value: 80 });
+  await feed(Array.from({ length: 150 }, (_, index) => "selection row " + (index + 1)).join("\n") + "\n");
+
+  const selection = doc.getSelection();
+  const tail = view.rows.querySelector("[data-output-id]").firstChild;
+  selection.collapse(tail, 1);
+  assert.equal(view.hasSelection(), false);
+  selection.removeAllRanges();
+  const pinSelection = () => {
+    view.jump(1);
+    view.render();
+    const first = view.mounted.get(1).firstChild;
+    const second = view.mounted.get(2).firstChild;
+    selection.setBaseAndExtent(second, 7, first, 2);
+    view.jump(100);
+    view.render();
+    assert.equal(selection.anchorNode, second);
+    assert.equal(selection.focusNode, first);
+    assert.equal(selection.anchorOffset, 7);
+    assert.equal(selection.focusOffset, 2);
+    const [spacer] = view.rows.querySelectorAll(".output-spacer");
+    assert.ok(spacer);
+    assert.equal(spacer.getAttribute("aria-hidden"), "true");
+    assert.ok(parseFloat(spacer.style.height) > 0);
+    return spacer;
+  };
+  const previous = pinSelection();
+  selection.removeAllRanges();
+  view.render();
+  assert.equal(previous.isConnected, false);
+  assert.equal(view.gaps.size, 0);
+
+  const beforeRefresh = pinSelection();
+  const scheduled = t.mock.method(view, "schedule");
+  view.refreshPresentation();
+  assert.equal(scheduled.mock.callCount(), 1);
+  assert.equal(beforeRefresh.isConnected, true);
+  selection.removeAllRanges();
+  view.refreshPresentation();
+  assert.equal(scheduled.mock.callCount(), 2);
+  assert.equal(beforeRefresh.isConnected, false);
+  assert.equal(view.gaps.size, 0);
+  assert.equal(view.rows.childElementCount, 0);
+  view.render();
+  assert.equal(view.mounted.has(100), true);
+});
+
+test("virtual rows schedule through the timer when animation frames are unavailable", (t) => {
+  const { window: win } = new JSDOM("<div id=\"output\"></div>");
+  t.after(() => win.close());
+  const element = win.document.querySelector("#output");
+  const timers = t.mock.method(win, "setTimeout", () => 1);
+  const view = new VirtualOutputView({ element, client: { preferences: {} }, win, name: "main" });
+  assert.doesNotThrow(() => view.append({ id: 1, runs: [{ text: "scheduled row", classes: [], inlineStyles: [] }] }));
+  assert.equal(timers.mock.callCount(), 1);
+  const [callback, delay] = timers.mock.calls[0].arguments;
+  assert.equal(delay, 16);
+  callback();
+  assert.equal(view.rows.textContent, "scheduled row");
+  view.destroy();
+});
+
 test("virtual output coalesces frames and ignores a late measurement after destruction", (t) => {
   const { window: win } = new JSDOM("<div id=\"output\"></div>", { pretendToBeVisual: true });
   t.after(() => win.close());
