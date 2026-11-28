@@ -710,6 +710,40 @@ test("detaching one selected row blocks an already queued context-menu action", 
   assert.equal(writeText.mock.callCount(), 0);
 });
 
+test("window blur dismisses an output menu without taking focus or invoking its actions", async (t) => {
+  const { controller, doc, window, scratches, sends } = await fixture(t);
+  const writeText = t.mock.fn();
+  Object.defineProperty(window.navigator, "clipboard", { value: { writeText } });
+  const output = doc.createElement("div");
+  const row = doc.createElement("div");
+  row.textContent = "Selected fixture output";
+  output.appendChild(row);
+  const outside = doc.createElement("button");
+  doc.body.append(output, outside);
+  const unbind = controller.bindOutput(output, window);
+  const selection = doc.getSelection();
+  selection.selectAllChildren(row);
+  const open = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  row.dispatchEvent(open);
+  assert.equal(open.defaultPrevented, true);
+  const menu = doc.querySelector("[role=menu]");
+  assert.equal(doc.activeElement, menu.querySelector("button"));
+
+  outside.focus();
+  const selectionBeforeBlur = selection.toString();
+  window.dispatchEvent(new window.Event("blur"));
+  assert.equal(doc.querySelector("[role=menu]"), null);
+  assert.equal(doc.activeElement, outside);
+  assert.equal(selection.toString(), selectionBeforeBlur);
+  assert.equal(writeText.mock.callCount(), 0);
+  assert.deepEqual(scratches, []);
+  assert.deepEqual(sends, []);
+
+  const detach = t.mock.method(window, "removeEventListener");
+  unbind();
+  assert.ok(detach.mock.calls.some(({ arguments: [name] }) => name === "blur"));
+});
+
 test("legacy output parser also supports ANSI-aware keyboard context menus", async (t) => {
   const { setupOutputParser } = await import("../../src/client/features/terminal/output-buffer.js");
   const { window: win } = new JSDOM("<div id='lineBuffer' tabindex='0'></div>", { url: "https://example.com" });

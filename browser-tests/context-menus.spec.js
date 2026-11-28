@@ -868,6 +868,43 @@ test("the real selected-output menu closes when a selected row is pruned", async
   await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("retained selected row");
 });
 
+test("the real output menu dismisses on window blur without stealing focus", async ({ page }) => {
+  await page.context().addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { async writeText(text) { window.contextCopied = text; } }
+    });
+  });
+  const previous = (await fixtureState(page)).connections;
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(previous);
+  await expect(page.locator("#inputBuffer")).toBeFocused();
+  await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Player (Fallback)");
+  await socketFeed(page, "Selected fixture output in the foreground\r\n");
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Selected fixture output in the foreground" });
+  const select = () => row.evaluate((element) => {
+    element.focus();
+    document.getSelection().selectAllChildren(element);
+  });
+  await select();
+  await openSelection(page);
+  const menu = page.getByRole("menu", { name: "Selected output actions" });
+  const copy = menu.getByRole("menuitem", { name: "Copy selected text" });
+  await expect(copy).toBeFocused();
+  const input = page.locator("#inputBuffer");
+  await input.focus();
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new window.FocusEvent("blur")));
+  await expect(menu).toHaveCount(0);
+  await expect(input).toBeFocused();
+  expect(await page.evaluate(() => window.contextCopied)).toBeUndefined();
+
+  await select();
+  await openSelection(page);
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("Selected fixture output in the foreground");
+});
+
 test("context menus: keyboard actions work in secondary and detached output", async ({ page }) => {
   await start(page);
   await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, selected: ["team-chat"] }));
