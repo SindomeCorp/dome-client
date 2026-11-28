@@ -1799,6 +1799,70 @@ test("Find works with splits disabled and does not reannounce old output", async
   await expect(page.locator("#lineBuffer")).not.toHaveAttribute("aria-live");
 });
 
+test("real terminal overlays refresh Options and dismiss through their own controls", async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 720 });
+  await page.route("**/ac/p", (route) => route.fulfill({ json: [] }));
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  const optionsButton = page.locator("#button-client-options");
+  const options = page.locator("#client-options-overlay");
+  const close = options.getByRole("button", { name: "Close", exact: true });
+  const size = options.locator("#outfontsize-option input");
+  await expect(options).toBeHidden();
+
+  await optionsButton.press("Enter");
+  await expect(options).toBeVisible();
+  await options.getByRole("tab", { name: "Presentation", exact: true }).click();
+  await expect(options).toBeVisible();
+  await expect(size).toHaveValue("9.75");
+  await options.getByRole("heading", { name: "Client Options" }).click();
+  await expect(options).toBeVisible();
+  await close.click();
+  await expect(options).toBeHidden();
+
+  await page.evaluate(() => window.localStorage.setItem("dc-toggle-outfontsize", "17.25"));
+  await optionsButton.press("Enter");
+  await expect(options).toBeVisible();
+  await expect(size).toHaveValue("17.25");
+  await size.focus();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeHidden();
+  await optionsButton.click();
+  await options.click({ position: { x: 5, y: 5 } });
+  await expect(options).toBeHidden();
+
+  const shortcutsButton = page.locator("#button-shortcuts");
+  const shortcuts = page.locator("#shortcuts-overlay");
+  await shortcutsButton.press("Enter");
+  await expect(shortcuts).toBeVisible();
+  await shortcuts.getByRole("heading", { name: "Keyboard Shortcuts" }).click();
+  await expect(shortcuts).toBeHidden();
+  await shortcutsButton.press("Enter");
+  await expect(shortcuts).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shortcuts).toBeHidden();
+  await expect(options).toBeHidden();
+});
+
+test("real terminal overlays allow startup without toolbar launchers", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/ac/p", (route) => route.fulfill({ json: [] }));
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real&controls=off");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  await expect(page.locator("#button-client-options")).toHaveCount(0);
+  await expect(page.locator("#button-shortcuts")).toHaveCount(0);
+  await expect(page.locator("#client-options-overlay")).toBeHidden();
+  await expect(page.locator("#shortcuts-overlay")).toBeHidden();
+  expect((await page.request.post("/fixture/data", { data: { text: "Output without toolbar launchers\r\n" } })).ok()).toBe(true);
+  await expect(page.locator("#lineBuffer")).toContainText("Output without toolbar launchers");
+  expect(errors).toEqual([]);
+});
+
 test("real Clear Buffer confirms only at narrow widths and resets both output panes", async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 720 });
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;

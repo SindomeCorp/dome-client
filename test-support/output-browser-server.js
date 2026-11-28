@@ -129,7 +129,7 @@ app.get("/", async (req, res) => {
     } : undefined
   });
   const html = await ejs.renderFile(root + "views/client.ejs", {
-    req: {}, debugMode: true, decache: (value) => value, showReporter: () => true,
+    req: {}, debugMode: true, decache: (value) => value, showReporter: () => req.query.controls !== "off",
     clientOptionGroups: CLIENT_OPTION_GROUPS, shortenEnabled: false, outputWindows: config, contextMenus
   });
   const realEntry = req.query.entry === "real";
