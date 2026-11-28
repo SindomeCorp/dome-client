@@ -56,6 +56,11 @@ test("composition rejects invalid references, mappings, nesting, profile leaks a
     narrowing: (_value, _verb, object) => { object.captures.object = "object-id"; },
     unknownCapture: (_value, verb) => { verb.relatedContexts[0].captures.object = "missing"; },
     wrongType: (_value, verb) => { verb.relatedContexts[0].captures.object = ["object"]; },
+    malformedSource: (_value, verb) => { verb.relatedContexts[0].captures.object = { toString: 0, valueOf: 0 }; },
+    wrongWidening: (_value, verb, object) => {
+      verb.captures.object = "object-id";
+      object.captures.object = "verb-name";
+    },
     extra: (_value, verb) => { verb.relatedContexts[0].captures.extra = "object"; },
     code: (_value, verb) => { verb.relatedContexts[0].execute = "alert(1)"; },
     missingHeading: (_value, _verb, object) => { delete object.heading; },
@@ -81,6 +86,8 @@ test("composition rejects invalid references, mappings, nesting, profile leaks a
     narrowing: captureError,
     unknownCapture: captureError,
     wrongType: captureError,
+    malformedSource: captureError,
+    wrongWidening: captureError,
     extra: /programmer-verb\.relatedContexts\[0\]\.captures\.extra: unknown field/,
     code: /programmer-verb\.relatedContexts\[0\]\.execute: unknown field/,
     missingHeading: templateError,
@@ -192,6 +199,71 @@ test("context menu validation checks rule identity, flags and field-specific err
     return true;
   });
   assert.equal(validateRule({ pattern: "\\a", flags: "i" }).rules.size, 1);
+});
+
+test("profile membership and action diagnostics identify the invalid entry", () => {
+  const rule = { id: "first", priority: 0, pattern: "word", captures: {}, actions: [] };
+  const profile = { id: "fixture", label: "Fixture", rules: ["first"] };
+  const document = { version: 1, rules: [rule], profiles: [profile] };
+  const withProfile = (patch) => validateContextMenus({ ...document, profiles: [{ ...profile, ...patch }] });
+  const withActions = (actions) => validateContextMenus({ ...document, rules: [{ ...rule, actions }] });
+
+  assert.throws(() => validateContextMenus({ ...document, profiles: {} }), { message: "profiles: expected at most 64 profiles" });
+  assert.throws(() => validateContextMenus({ ...document, profiles: [profile, profile] }), { message: "profiles[1]: invalid or duplicate ID" });
+  for (const [patch, message] of [
+    [{ id: ["fixture"] }, "profiles[0]: invalid or duplicate ID"],
+    [{ id: "bad id" }, "profiles[0]: invalid or duplicate ID"],
+    [{ label: "" }, "profiles[0].label: expected readable text (1–120 characters)"],
+    [{ rules: "first" }, "profiles[0].rules: unknown or duplicate rule"],
+    [{ rules: ["unknown"] }, "profiles[0].rules: unknown or duplicate rule"],
+    [{ rules: ["first", "first"] }, "profiles[0].rules: unknown or duplicate rule"]
+  ]) assert.throws(() => withProfile(patch), { message });
+
+  const copy = { id: "copy", label: "Copy", type: "client-action", action: "clipboard.copy", input: "target" };
+  const many = Array.from({ length: 24 }, (_, i) => ({ ...copy, id: "copy-" + i }));
+  assert.equal(withActions(many).rules.get("first").actions.length, 24);
+  assert.throws(() => withActions([...many, copy]), { message: "rules[0].actions: expected an array of at most 24 actions" });
+  assert.throws(() => withActions([copy, copy]), { message: "rules[0].actions[1]: invalid or duplicate action ID" });
+  const command = { id: "inspect", label: "Inspect", type: "game-command", template: "look" };
+  for (const [action, suffix] of [
+    [{ ...copy, id: "x x" }, ": invalid or duplicate action ID"],
+    [{ ...copy, label: "" }, ".label: expected readable text (1–120 characters)"],
+    [{ ...copy, type: "unknown" }, ": expected a typed client action or game command"],
+    [{ ...copy, template: "look" }, ": expected a typed client action or game command"],
+    [{ ...copy, action: "unknown" }, ".action: unknown client action ID"],
+    [{ ...copy, input: "selection" }, ".input: input does not match context"],
+    [{ ...copy, action: "ide.open-scratch" }, ": Scratchpad requires selected text"],
+    [{ ...command, action: "clipboard.copy" }, ": commands require token captures, never a selection"],
+    [{ ...command, input: "target" }, ": commands require token captures, never a selection"]
+  ]) assert.throws(() => withActions([action]), { message: "rules[0].actions[0]" + suffix });
+  assert.throws(() => withProfile({ selectionActions: [command] }),
+    { message: "profiles[0].selectionActions[0]: commands require token captures, never a selection" });
+  assert.throws(() => withActions([{ ...command, template: "look ${unknown}" }]), (error) => {
+    assert.match(error.message, /^rules\[0\]\.actions\[0\]\.template: expected/);
+    assert.match(error.cause?.message, /^template: expected/);
+    return true;
+  });
+});
+
+test("a profile can list exactly four distinct related contexts", () => {
+  const base = { priority: 0, pattern: "word", captures: {}, actions: [] };
+  const related = Array.from({ length: 4 }, (_, i) => ({
+    ...base, id: "related-" + i, heading: "Related", target: "word"
+  }));
+  const root = { ...base, id: "root", relatedContexts: related.map(({ id }) => ({ rule: id, captures: {} })) };
+  const profile = { id: "fixture", label: "Fixture", rules: ["root", ...related.map(({ id }) => id)] };
+  assert.doesNotThrow(() => {
+    const result = validateContextMenus({ version: 1, rules: [root, ...related], profiles: [profile] });
+    assert.deepEqual(result.profiles.get("fixture").rules, profile.rules);
+    assert.equal(result.rules.get("root").relatedContexts.length, 4);
+  });
+  assert.throws(() => validateContextMenus({
+    version: 1, rules: [{ ...root, heading: "${unknown}" }, ...related], profiles: [profile]
+  }), (error) => {
+    assert.match(error.message, /^rules\[0\]\.heading: template:/);
+    assert.match(error.cause?.message, /^template: expected/);
+    return true;
+  });
 });
 
 test("matching sorts by priority, match length, and supplied rule order", () => {
