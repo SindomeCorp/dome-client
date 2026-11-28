@@ -168,6 +168,47 @@ test("real command hints stay aligned and scrollable when the viewport changes",
   await expect(list).toBeHidden();
 });
 
+test("real command hints use an exact URL opt-out and honor Search Command Help", async ({ page }) => {
+  const requests = [];
+  await page.route("**/ac/p", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ json: [
+      "@archive <record> | Store a record | member access",
+      "@read <record> | Read a record |"
+    ] });
+  });
+  await page.goto("/?entry=real&source=ac=no&ac=none");
+  const input = page.locator("#inputBuffer");
+  const list = page.locator(".command-suggestions");
+  await expect(list).toHaveCount(1);
+  await input.fill("member");
+  await expect(list.locator(".command-syntax")).toHaveText("@archive <record>");
+  await expect(list.locator(".command-requires")).toHaveText("member access");
+  await input.fill("unmatched");
+  await expect(list).toBeHidden();
+  await expect(list.locator("li")).toHaveCount(0);
+
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await page.locator("#broadly-option").getByRole("button", { name: "No", exact: true }).click();
+  await page.locator("#button-client-options-close").click();
+  await expect(list).toHaveCount(1);
+  await input.fill("member");
+  await expect(list).toBeHidden();
+  await input.fill("@re");
+  await expect(list.locator(".command-syntax")).toHaveText("@read <record>");
+  await expect(list.locator(".command-requires")).toHaveCount(0);
+
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const prior = await connections();
+  const requestCount = requests.length;
+  await page.goto("/?entry=real&ac=n%6f");
+  await expect.poll(connections).toBeGreaterThan(prior);
+  await input.fill("@re");
+  await expect(list).toHaveCount(0);
+  expect(requests).toHaveLength(requestCount);
+});
+
 async function copyThroughNativeEvent(page, expected) {
   await expect.poll(async () => {
     await page.keyboard.press("Control+c");

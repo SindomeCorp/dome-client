@@ -217,21 +217,20 @@ test("setupAutoComplete respects existing commandSuggestions function", async ()
   globalThis.document = window.document;
   dome.preferences = { broadSearch: false };
   const input = window.document.querySelector("#input");
-  let called = false;
-  const original = function() {
-    called = true;
-  };
+  const calls = [];
+  const original = (options) => calls.push(options);
   input.commandSuggestions = original;
   globalThis.fetch = () =>
     Promise.resolve({ json: () => Promise.resolve(["say | say something"]) });
   setupAutoCompleteFeature({ client: dome, doc: window.document, win: window });
   await dome.setupAutoComplete(input, "user");
-  assert.equal(called, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].minLength, 2);
   assert.equal(input.commandSuggestions, original);
 });
 
 test("autocomplete treats typed brackets and other regex punctuation as literal text", async () => {
-  const { window, input } = await setup(["say | say something", "[z-a] | literal bracket command", "look.* | literal punctuation"]);
+  const { window, input } = await setup(["say | say something", "[z-a] | literal bracket command", "look.* | literal punctuation", "lookalike"]);
   const source = input.commandSuggestionsOptions.source;
   for (const term of ["[z-a]", "[", "\\", "(", "look.*", "say?", "a{2,1}"]) {
     assert.doesNotThrow(() => source({ term }, () => {}));
@@ -376,7 +375,10 @@ test("visible command hints remeasure width, height and document scroll until de
   assert.equal(list.style.display, "none");
 
   const detach = t.mock.method(window, "removeEventListener");
+  const detachInput = t.mock.method(input, "removeEventListener");
   client.clearAutoComplete();
+  assert.deepEqual(client.autoCommands, []);
+  assert.deepEqual(detachInput.mock.calls.map(({ arguments: [type] }) => type), ["input"]);
   assert.equal(list.isConnected, false);
   assert.deepEqual(detach.mock.calls.map(({ arguments: [type] }) => type).sort(), ["resize", "scroll"]);
   windowEvent("scroll");
@@ -416,12 +418,22 @@ test("command hints skip fetch when there is no input or the URL explicitly disa
   const input = window.document.querySelector("input");
   const client = { preferences: { broadSearch: false } };
   const fetchFn = t.mock.fn(async () => ({ json: async () => [] }));
-  setupAutoCompleteFeature({ client, doc: window.document, win: window, fetchFn });
+  const install = () => setupAutoCompleteFeature({ client, doc: window.document, win: window, fetchFn });
+  install();
+  assert.deepEqual(client.autoCommands, []);
   await client.setupAutoComplete(input);
-  window.history.replaceState(null, "", "/");
+  install();
+  await client.setupAutoComplete(input);
+  window.history.replaceState(null, "", "/?source=ac=no&ac=none");
   await client.setupAutoComplete(null);
   assert.equal(fetchFn.mock.callCount(), 0);
   assert.equal(window.document.querySelector(".command-suggestions"), null);
   await client.setupAutoComplete(input);
   assert.equal(fetchFn.mock.callCount(), 1);
+  window.history.replaceState(null, "", "/?ac=n%6f");
+  await client.setupAutoComplete(input);
+  assert.equal(fetchFn.mock.callCount(), 1);
+  window.history.replaceState(null, "", "/?share=yes");
+  await client.setupAutoComplete(input);
+  assert.equal(fetchFn.mock.callCount(), 2);
 });

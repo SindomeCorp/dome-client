@@ -82,10 +82,7 @@ export function setupAutoCompleteFeature({
   };
 
   client.setupAutoComplete = async (inputBuffer, userType) => {
-    if (
-      !inputBuffer ||
-      (win.location.search && win.location.search.includes("ac=no"))
-    ) {
+    if (!inputBuffer || new URLSearchParams(win.location.search).get("ac") === "no") {
       return;
     }
 
