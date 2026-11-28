@@ -704,6 +704,82 @@ test("selected endpoints stay mounted while older rows render and Ctrl+C include
   assert.equal(copied, expected.join("\n"));
 });
 
+test("saved log document preserves grouped rows across export batches and writes the presentation once", async (t) => {
+  const { manager, client, feed } = await createOutputApp(t);
+  Object.assign(client.preferences, {
+    sdwcNowrapBlocks: true, imagePreview: true, colorSet: "snow", lineBufferFont: "courier", lineBufferFontSizePt: 16
+  });
+  const rows = Array.from({ length: 260 }, (_, index) => "group row " + (index + 1));
+  rows[254] += " https://media.example/log-batch.png";
+  const start = "#$# SDWC-START-NOWRAP\n";
+  const end = "#$# SDWC-END-NOWRAP\n";
+  await feed("before\n" + start + rows.join("\n") + "\n" + end + "between\n" + start + "final grouped row\n" + end);
+  const snapshot = await manager.snapshot();
+  const progress = [];
+  const css = "body{--log-fixture-color:#123456}";
+  const html = (await exportSnapshot(snapshot, { client, css, progress: (...entry) => progress.push(entry) })).join("");
+  assert.deepEqual(progress, [[256, 263], [263, 263]]);
+  assert.ok(html.endsWith("</div></div></body></html>"));
+  assert.ok(html.startsWith("<html><head>"));
+  assert.equal((html.match(/id="lineBuffer"/g) ?? []).length, 1);
+  const exported = new JSDOM(html, { runScripts: "dangerously" });
+  t.after(() => exported.window.close());
+  const doc = exported.window.document;
+  const buffer = doc.querySelector("#browser-client > #lineBuffer");
+  assert.ok(buffer);
+  assert.equal(buffer.className, "courierText colorset-snow");
+  assert.equal(buffer.style.fontSize, "16pt");
+  assert.equal(buffer.style.lineHeight, "20pt");
+  const styles = [...doc.head.querySelectorAll("style")].map((style) => style.textContent);
+  assert.ok(styles.includes(css));
+  assert.ok(styles.some((style) => style.includes("#browser-client #lineBuffer{height:auto!important;overflow:visible!important;display:block!important}")));
+  assert.deepEqual([...buffer.children].map((node) => node.tagName), ["DIV", "DIV", "DIV", "DIV", "SCRIPT"]);
+  assert.equal(buffer.children[0].textContent, "before");
+  assert.equal(buffer.children[2].textContent, "between");
+  assert.deepEqual([...buffer.childNodes]
+    .filter((node) => node.nodeType === exported.window.Node.TEXT_NODE)
+    .map((node) => node.textContent.trim())
+    .filter(Boolean), []);
+  const [first, last] = buffer.querySelectorAll(":scope > .sdwc-nowrap-block");
+  assert.ok(first && last);
+  assert.deepEqual([...first.children].map((row) => row.firstChild?.textContent.trim()), rows.map((text) => text.split(" https:")[0]));
+  assert.equal(last.textContent, "final grouped row");
+  assert.equal(buffer.querySelector(".sdwc-nowrap-block script"), null);
+  assert.equal(first.querySelector("img"), null);
+  const preview = first.querySelector("[data-output-media]");
+  assert.equal(preview.getAttribute("aria-expanded"), "false");
+  preview.click();
+  assert.equal(first.querySelector("img").getAttribute("src"), "https://media.example/log-batch.png");
+  preview.click();
+  assert.equal(first.querySelector("img"), null);
+
+  client.preferences.sdwcNowrapBlocks = false;
+  client.preferences.colorSet = "normal";
+  const flat = (await exportSnapshot(snapshot, { client, inlineCss: false })).join("");
+  assert.ok(flat.includes("class=\"courierText\""));
+  assert.ok(!flat.includes("colorset-normal"));
+  assert.ok(!flat.includes("class=\"sdwc-nowrap-block\""));
+  assert.ok(flat.includes("href=\"https://play.sindome.org/css/client.css\""));
+  const defaultCss = (await exportSnapshot(snapshot, { client })).join("");
+  assert.ok(defaultCss.includes("<style></style>"));
+});
+
+test("saved log document aborts after a completed batch without reporting a successful finish", async (t) => {
+  const { manager, client, feed } = await createOutputApp(t);
+  await feed(Array.from({ length: 260 }, (_, index) => "export row " + index).join("\n") + "\n");
+  const snapshot = await manager.snapshot();
+  const controller = new AbortController();
+  const progress = [];
+  await assert.rejects(exportSnapshot(snapshot, {
+    client, signal: controller.signal,
+    progress(done, total) {
+      progress.push([done, total]);
+      controller.abort();
+    }
+  }), { name: "AbortError" });
+  assert.deepEqual(progress, [[256, 260]]);
+});
+
 test("saved logs expand and release inert image, video, and YouTube previews without client code", async (t) => {
   const { manager, client, feed } = await createOutputApp(t);
   client.preferences.imagePreview = true;

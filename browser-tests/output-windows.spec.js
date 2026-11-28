@@ -2629,6 +2629,50 @@ test("presentation changes preserve active selection and redraw existing preview
   await expect(row).toHaveText("Selected output phrase");
 });
 
+test("a real saved log keeps nowrap blocks and interactive media across an export batch", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await page.locator("#sdwcnowrap-option").getByRole("button", { name: "Yes", exact: true }).click();
+  await page.locator("#button-client-options-close").click();
+  const rows = Array.from({ length: 260 }, (_, index) => "log fixture row " + (index + 1));
+  rows[255] += " https://media.example/log-batch.png";
+  await page.route("https://media.example/**", (route) => route.abort());
+  const sent = await page.request.post("/fixture/data", {
+    data: { text: "before block\n#$# SDWC-START-NOWRAP\n" + rows.join("\n") + "\n#$# SDWC-END-NOWRAP\nafter block\n" }
+  });
+  expect(sent.ok()).toBe(true);
+  await expect(page.locator("#lineBuffer")).toContainText("after block");
+  const download = page.waitForEvent("download");
+  await page.locator("#button-save-mini").click();
+  let html = "";
+  for await (const chunk of await (await download).createReadStream()) html += chunk;
+  await expect(page.locator("#output-announcements")).toHaveText("Log saved.");
+  await page.goto("about:blank");
+  await page.setContent(html);
+  const buffer = page.locator("#lineBuffer");
+  const group = buffer.locator(":scope > .sdwc-nowrap-block");
+  await expect(group).toHaveCount(1);
+  await expect(group.locator(":scope > div")).toHaveCount(260);
+  await expect(group.locator(":scope > div").first()).toHaveText("log fixture row 1");
+  await expect(group.locator(":scope > div").last()).toHaveText("log fixture row 260");
+  const neighbors = await group.evaluate((element) => [
+    element.previousElementSibling?.textContent,
+    element.nextElementSibling?.textContent
+  ]);
+  expect(neighbors).toEqual(["before block", "after block"]);
+  await expect(buffer).toHaveCSS("overflow-y", "visible");
+  await expect(group.locator("img")).toHaveCount(0);
+  const preview = group.getByRole("button", { name: "Toggle media preview" });
+  await preview.click();
+  await expect(group.locator("img")).toHaveAttribute("src", "https://media.example/log-batch.png");
+  await preview.click();
+  await expect(group.locator("img")).toHaveCount(0);
+});
+
 test("downloaded media previews work independently and load only when opened", async ({ page }) => {
   await page.evaluate(() => window.outputTest.feed("https://media.example/picture.png\nhttps://media.example/movie.mp4\n"));
   const downloadPromise = page.waitForEvent("download");
