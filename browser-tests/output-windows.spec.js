@@ -888,11 +888,16 @@ test("Find shortcuts respect modifiers and the active dialog", async ({ page }) 
     expect(await dispatch(input, keys)).toBe(false);
     await expect(query).toBeHidden();
   }
+  for (const key of ["Escape", "F3"]) {
+    expect(await dispatch(input, { key })).toBe(false);
+  }
   expect(await dispatch(input, { key: "f", ctrlKey: true }, true)).toBe(true);
   await expect(query).toBeHidden();
   expect(await dispatch(input, { key: "F", metaKey: true })).toBe(true);
   await expect(query).toBeFocused();
-  await query.press("Escape");
+  expect(await dispatch(query, { key: "F3" })).toBe(true);
+  expect(await dispatch(query, { key: "Escape" })).toBe(true);
+  await expect(query).toBeHidden();
 
   await page.locator("#button-client-options").click();
   const general = page.getByRole("tab", { name: "General", exact: true });
@@ -1570,6 +1575,57 @@ test("unified download includes offscreen history once in arrival order", async 
   expect(html.indexOf("middle unified")).toBeLessThan(html.indexOf("last unified"));
   expect(html.match(/middle unified/g)).toHaveLength(1);
   expect(html.includes("class=\"output-spacer\"")).toBe(false);
+});
+
+test("a cancelled log snapshot cannot download and a retry reports progress", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { manager, feed } = window.outputTest;
+    await feed(Array.from({ length: 300 }, (_, i) => "Local export row " + (i + 1)).join("\n") + "\n");
+    const snapshot = manager.snapshot.bind(manager);
+    const held = await snapshot();
+    manager.snapshot = (signal) => {
+      manager.snapshot = snapshot;
+      return new Promise((resolve) => {
+        window.heldLog = { signal, release: () => resolve(held) };
+      });
+    };
+    const create = window.URL.createObjectURL;
+    const operations = window.fixtureExportOperations = { objects: 0, messages: [] };
+    window.URL.createObjectURL = function (blob) {
+      operations.objects++;
+      return create.call(this, blob);
+    };
+    const observer = new window.MutationObserver((records) => {
+      for (const record of records) {
+        operations.messages.push(...Array.from(record.addedNodes, (node) => node.textContent));
+      }
+    });
+    observer.observe(document.querySelector("#output-operation-message"), { childList: true });
+  });
+  const save = page.getByRole("button", { name: "Save session log" });
+  const operation = page.locator("#output-operation");
+  const status = page.locator("#output-announcements");
+  await save.click();
+  await page.waitForFunction(() => window.heldLog);
+  await expect(operation).toContainText("Preparing log…");
+  await operation.getByRole("button", { name: "Cancel" }).click();
+  expect(await page.evaluate(() => window.heldLog.signal.aborted)).toBe(true);
+  await page.evaluate(() => window.heldLog.release());
+  await expect(operation).toBeHidden();
+  expect(await page.evaluate(() => window.fixtureExportOperations.objects)).toBe(0);
+  await expect(status).not.toContainText("failed:");
+
+  const downloading = page.waitForEvent("download");
+  await save.click();
+  let html = "";
+  for await (const part of await (await downloading).createReadStream()) html += part;
+  expect(html).toMatch(/Local export row 1<\/div>[\s\S]+Local export row 300<\/div>/);
+  await expect(status).toHaveText("Log saved.");
+  await expect(operation).toBeHidden();
+  expect(await page.evaluate(() => window.fixtureExportOperations)).toEqual({
+    objects: 1,
+    messages: ["Preparing log…", "Preparing log…", "Preparing log… 256 / 300", "Preparing log… 300 / 300"]
+  });
 });
 
 test("the real client reports a browser log download failure and can retry", async ({ page }) => {
