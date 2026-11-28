@@ -36,7 +36,8 @@ test("paint-only underlines cross ANSI and Find spans, skip links, reuse ranges 
   assert.equal(selection.toString(), selected);
   const ranges = [...highlight];
   manager.update(row, projectOutputRow(row), [{ start: 6, end: 18 }, { start: 19, end: 23 }]);
-  assert.deepEqual([...highlight], ranges);
+  assert.equal(highlight.size, ranges.length);
+  assert.ok(ranges.every((range) => highlight.has(range)), "unchanged output should keep the same Range objects");
   const find = win.document.createRange();
   find.setStart(row.querySelector(".ansi").firstChild, 0);
   find.setEnd(row.querySelector(".ansi").firstChild, 3);
@@ -54,6 +55,85 @@ test("paint-only underlines cross ANSI and Find spans, skip links, reuse ranges 
   assert.ok([...highlight].some((range) => range.startContainer === moved && range.endContainer === moved));
   manager.update(row, projectOutputRow(row), []);
   assert.equal(highlight.size, 0);
+});
+
+test("underline cache repairs each moved endpoint even when the displayed text is identical", (t) => {
+  const win = browser(t, "<div id='row'>abc #123 tail</div>");
+  const row = win.document.querySelector("#row");
+  const node = row.firstChild;
+  const intervals = [{ start: 4, end: 8 }];
+  const manager = createContextUnderlines(win);
+  const update = () => manager.update(row, projectOutputRow(row), intervals);
+  update();
+  const highlight = win.CSS.highlights.get(CONTEXT_UNDERLINE);
+
+  // Replacing the character immediately before a boundary moves that boundary.
+  for (const [index, boundary] of [[3, "startOffset"], [7, "endOffset"]]) {
+    const [range] = highlight;
+    const expected = range[boundary];
+    node.replaceData(index, 1, node.data[index]);
+    assert.equal(row.textContent, "abc #123 tail");
+    assert.equal(range[boundary], expected - 1);
+    update();
+    assert.equal(highlight.size, 1);
+    assert.deepEqual([...highlight].map((current) => current.toString()), ["#123"]);
+    assert.equal(highlight.has(range), false);
+  }
+});
+
+test("underline cache follows changed node layout even when the interval is unchanged", (t) => {
+  const win = browser(t, "<div id='row'><span>q</span><a href='#'>ab</a><span>cdef</span></div>");
+  const row = win.document.querySelector("#row");
+  const linkText = row.querySelector("a").firstChild;
+  const manager = createContextUnderlines(win);
+  const update = () => manager.update(row, projectOutputRow(row), [{ start: 4, end: 6 }]);
+  update();
+  const highlight = win.CSS.highlights.get(CONTEXT_UNDERLINE);
+  const painted = () => [...highlight].map((range) => range.toString());
+  assert.deepEqual(painted(), ["de"]);
+
+  row.append(" tail");
+  update();
+  assert.deepEqual(painted(), ["de"]);
+  linkText.appendData("x");
+  update();
+  assert.deepEqual(painted(), ["cd"]);
+});
+
+test("moving a character out of a link makes the full reference underlineable", (t) => {
+  const win = browser(t, "<div id='row'><span>#12</span><a href='#'>3 tail</a></div>");
+  const row = win.document.querySelector("#row");
+  const manager = createContextUnderlines(win);
+  const update = () => manager.update(row, projectOutputRow(row), [{ start: 0, end: 4 }]);
+  update();
+  const highlight = win.CSS.highlights.get(CONTEXT_UNDERLINE);
+  assert.deepEqual([...highlight].map((range) => range.toString()), ["#12"]);
+
+  row.firstChild.firstChild.appendData("3");
+  row.lastChild.firstChild.deleteData(0, 1);
+  assert.equal(row.textContent, "#123 tail");
+  update();
+  assert.deepEqual([...highlight].map((range) => range.toString()), ["#123"]);
+});
+
+test("pruning removes only retired underlines and excludes empty intersections", (t) => {
+  const win = browser(t, "<div id='retired'><span>before </span><span>#123</span><span> after</span></div><div id='kept'>#456</div>");
+  const retired = win.document.querySelector("#retired");
+  const kept = win.document.querySelector("#kept");
+  const manager = createContextUnderlines(win);
+  manager.update(retired, projectOutputRow(retired), [{ start: 7, end: 11 }]);
+  manager.update(kept, projectOutputRow(kept), [{ start: 0, end: 4 }]);
+  const highlight = win.CSS.highlights.get(CONTEXT_UNDERLINE);
+  const painted = () => [...highlight].map((range) => range.toString());
+  assert.deepEqual(painted(), ["#123", "#456"]);
+  retired.remove();
+  manager.prune([kept]);
+  assert.deepEqual(painted(), ["#456"]);
+  manager.update(kept, projectOutputRow(kept), []);
+  assert.deepEqual(painted(), []);
+  manager.update(kept, projectOutputRow(kept), [{ start: 0, end: 4 }]);
+  manager.clear();
+  assert.deepEqual(painted(), []);
 });
 
 test("output panes share a document highlight without clearing each other and release unmounted rows", (t) => {
