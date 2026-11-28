@@ -2263,6 +2263,39 @@ test("downloaded media previews work independently and load only when opened", a
   await expect(page.locator("video")).toHaveCount(0);
 });
 
+test("a command echo stays in main even when its text matches a split filter", async ({ page }) => {
+  const state = async () => (await page.request.get("/fixture/state")).json();
+  const initial = await state();
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await state()).connections).toBeGreaterThan(initial.connections);
+
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await page.locator("#localecho-option").getByRole("button", { name: "Yes" }).click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Custom Filters/ }).click();
+  const form = page.locator("#output-rule-form");
+  await form.getByLabel("Name", { exact: true }).fill("Fixture echo");
+  await form.getByLabel("Pattern (without / delimiters)").fill("^>fixture command$");
+  await form.getByRole("button", { name: "Add filter" }).click();
+  await page.getByRole("checkbox", { name: "Fixture echo", exact: true }).check();
+  await page.locator("#output-layout").selectOption("bottom");
+  await page.locator("#button-client-options-close").click();
+
+  const input = page.locator("#inputBuffer");
+  const commandsBefore = (await state()).commands.length;
+  await input.fill("fixture command");
+  await input.press("Enter");
+  await expect.poll(async () => (await state()).commands.slice(commandsBefore)).toEqual(["fixture command"]);
+  await expect(page.locator("#lineBuffer")).toContainText(">fixture command");
+  await expect(page.locator("#secondaryBuffer")).not.toContainText(">fixture command");
+
+  const response = await page.request.post("/fixture/data", { data: { text: ">fixture command\r\n" } });
+  expect(response.ok()).toBe(true);
+  await expect(page.locator("#secondaryBuffer")).toContainText(">fixture command");
+  await expect(page.locator("#lineBuffer")).toContainText(">fixture command");
+});
+
 test("real custom filter Test ignores results from a discarded draft", async ({ page }) => {
   await page.addInitScript(() => {
     const held = new WeakMap();

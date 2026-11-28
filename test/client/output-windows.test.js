@@ -39,6 +39,20 @@ test("splits route future output and closing restores chronology; reopening star
   assert.equal(manager.views.secondary.index.length, 0);
 });
 
+test("local echo matching an active output filter stays in main", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  const echo = "[-][Team-Chat] local echo";
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  manager.appendLocal(echo, { echo: true });
+  await feed("[-][Team-Chat] server output\n");
+  const output = (pane) => {
+    const { index } = manager.views[pane];
+    return Array.from({ length: index.length }, (_, i) => recordText(index.at(i)));
+  };
+  assert.deepEqual(output("main"), [echo]);
+  assert.deepEqual(output("secondary"), ["[-][Team-Chat] server output"]);
+});
+
 test("global and custom flags enforce policy without deleting saved rules", async (t) => {
   const stored = { ...outputWindowDefaults(), open: true, selected: ["custom-one"], custom: [{ id: "custom-one", name: "One", pattern: "chat" }] };
   const { manager, doc, feed } = await createOutputApp(t, { config: { enabled: false, customRegexEnabled: false }, stored });
