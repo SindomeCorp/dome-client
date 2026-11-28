@@ -230,6 +230,126 @@ test("editing the Find query retires an in-flight snapshot before the next debou
   assert.equal(readSnapshot.mock.callCount(), 2, "rapid input and arrivals must coalesce into one replacement search");
 });
 
+test("Find waits for the first live matches without carrying navigation through an empty search", async (t) => {
+  const { manager, feed, doc, win } = await createOutputApp(t);
+  await feed("unrelated output\n");
+  const query = doc.querySelector("#output-find-query");
+  const count = doc.querySelector("#output-find-count");
+  const previous = doc.querySelector("#output-find-previous");
+  const view = manager.views.main;
+  query.value = "future";
+  manager.tools.open();
+  await expectText(count, "No matches");
+  previous.click();
+  doc.querySelector("#output-find").dispatchEvent(new win.Event("submit", { cancelable: true }));
+  await feed("future first\nfuture last\n");
+  await expectText(count, "1 of 2");
+  assert.equal(view.highlight, null);
+  previous.click();
+  await expectText(count, "2 of 2");
+  assert.equal(view.highlight.id, 3);
+  previous.click();
+  await expectText(count, "1 of 2");
+  assert.equal(view.highlight.id, 2);
+});
+
+test("Find skips pruned occurrences before indexing and while a jump is waiting", async (t) => {
+  const { manager, feed, client, doc, win } = await createOutputApp(t);
+  await feed("needle first\nneedle second\nneedle last\n");
+  manager.tools.open();
+  const query = doc.querySelector("#output-find-query");
+  const count = doc.querySelector("#output-find-count");
+  const previous = doc.querySelector("#output-find-previous");
+  const next = () => doc.querySelector("#output-find").dispatchEvent(new win.Event("submit", { cancelable: true }));
+  query.value = "needle";
+  query.dispatchEvent(new win.Event("input"));
+  await expectText(count, "1 of 3");
+
+  const gate = Promise.withResolvers();
+  t.after(gate.resolve);
+  const whenIndexed = manager.whenIndexed.bind(manager);
+  let hasHeld = false;
+  const indexed = t.mock.method(manager, "whenIndexed", () => {
+    if (hasHeld) return whenIndexed();
+    hasHeld = true;
+    return gate.promise;
+  });
+  const jump = t.mock.method(manager.views.main, "jump");
+  next();
+  assert.equal(indexed.mock.callCount(), 1);
+  client.preferences.performanceBuffer = 1;
+  manager.prune();
+  assert.equal(manager.history.first, 3);
+  previous.click();
+  assert.equal(indexed.mock.callCount(), 1, "a pruned occurrence has no valid jump target");
+  gate.resolve();
+  await new Promise(setImmediate);
+  assert.equal(jump.mock.callCount(), 0, "a target removed while indexing is skipped");
+
+  await expectText(count, "1 of 1");
+  next();
+  await new Promise(setImmediate);
+  assert.equal(jump.mock.callCount(), 1);
+  assert.equal(manager.views.main.highlight.id, 3);
+});
+
+test("Find close aborts a pending snapshot quietly and falls back when the original focus disappears", async (t) => {
+  const { manager, client, doc, feed, messages } = await createOutputApp(t);
+  await feed("available needle\n");
+  const query = doc.querySelector("#output-find-query");
+  const close = doc.querySelector("#output-find-close");
+  const count = doc.querySelector("#output-find-count");
+  const previous = doc.createElement("button");
+  doc.body.append(previous);
+  previous.focus();
+  const started = Promise.withResolvers();
+  t.mock.method(manager, "snapshot", (signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    started.resolve(signal);
+  }), { times: 1 });
+  query.value = "needle";
+  manager.tools.open();
+  await expectProbe(started.promise, "Find should start a snapshot when opened");
+  const signal = await started.promise;
+  previous.remove();
+  close.click();
+  assert.equal(signal.aborted, true);
+  assert.equal(doc.activeElement, client.inputReader);
+  await new Promise(setImmediate);
+  assert.equal(messages.some((message) => message.startsWith("Output search failed")), false);
+
+  doc.querySelector("#button-output-find").click();
+  await expectText(count, "1 of 1");
+  assert.equal(doc.activeElement, query);
+  assert.equal(manager.views.main.highlight, null);
+});
+
+test("Find cannot replace new matches with an obsolete empty snapshot", async (t) => {
+  const { manager, doc, win, feed } = await createOutputApp(t);
+  await feed("first needle\nsecond needle\n");
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.after(() => held.resolve(manager.history.snapshot()));
+  t.mock.method(manager, "snapshot", (signal) => {
+    started.resolve(signal);
+    return held.promise;
+  }, { times: 1 });
+  manager.tools.open();
+  await expectProbe(started.promise, "opening Find should prepare the empty query's snapshot");
+
+  const query = doc.querySelector("#output-find-query");
+  const count = doc.querySelector("#output-find-count");
+  query.value = "needle";
+  query.dispatchEvent(new win.Event("input"));
+  await expectText(count, "1 of 2");
+  assert.equal((await started.promise).aborted, true);
+  held.resolve(manager.history.snapshot());
+  await new Promise(setImmediate);
+  doc.querySelector("#output-find").dispatchEvent(new win.Event("submit", { cancelable: true }));
+  await expectText(count, "2 of 2");
+  assert.equal(manager.views.main.highlight.id, 2);
+});
+
 test("pruning selected native text clears the selection with an explanation", async (t) => {
   const { manager, client, doc, feed, messages } = await createOutputApp(t);
   await feed("one\ntwo\nthree\nfour\nfive\n");

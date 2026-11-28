@@ -1015,6 +1015,19 @@ test("the real Find Match case control reindexes matches and navigation wraps", 
   await query.press("F3");
   await expect(count).toHaveText("2 of 2");
   await expect(buffer.locator("mark").locator("..")).toHaveText("new Needle arrival");
+
+  await query.fill("future marker");
+  await expect(count).toHaveText("No matches");
+  await query.press("F3");
+  const firstMatches = await page.request.post("/fixture/data", {
+    data: { text: "future marker first\r\nfuture marker last\r\n" }
+  });
+  expect(firstMatches.ok()).toBe(true);
+  await expect(count).toHaveText("1 of 2");
+  await expect(mark).toHaveCount(0);
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("2 of 2");
+  await expect(mark.locator("..")).toHaveText("future marker last");
   expect(errors).toEqual([]);
 });
 
