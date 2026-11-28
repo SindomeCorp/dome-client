@@ -1003,6 +1003,18 @@ test("the real Find Match case control reindexes matches and navigation wraps", 
   await query.fill("Needle");
   await expect(count).toHaveText("1 of 3");
   await expect(mark).toHaveText("needle");
+  await caseControl.check();
+  await expect(count).toHaveText("1 of 1");
+  await expect(mark).toHaveText("Needle");
+  const appended = await page.request.post("/fixture/data", {
+    data: { text: "excluded needle arrival\r\nnew Needle arrival\r\n" }
+  });
+  expect(appended.ok()).toBe(true);
+  await expect(count).toHaveText("1 of 2");
+  await expect(buffer.locator("mark").locator("..")).toHaveText("second Needle");
+  await query.press("F3");
+  await expect(count).toHaveText("2 of 2");
+  await expect(buffer.locator("mark").locator("..")).toHaveText("new Needle arrival");
   expect(errors).toEqual([]);
 });
 

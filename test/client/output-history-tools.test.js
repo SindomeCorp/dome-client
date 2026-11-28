@@ -60,8 +60,81 @@ test("Find searches unmounted output, scopes results, and clears old highlights"
   assert.equal(doc.querySelector("#output-find").classList.contains("hide"), true);
 });
 
+test("Find preserves an active occurrence across new output and pruning in a scoped search", async (t) => {
+  const { manager, feed, doc, win, client } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  await feed("keep Needle one\n[-][Team-Chat] Needle excluded\nkeep Needle two\nkeep needle excluded\nkeep Needle three\n");
+  const query = doc.querySelector("#output-find-query");
+  const scope = doc.querySelector("#output-find-scope");
+  const matchCase = doc.querySelector("#output-find-case");
+  const count = doc.querySelector("#output-find-count");
+  const previous = doc.querySelector("#output-find-previous");
+  const next = () => doc.querySelector("#output-find").dispatchEvent(new win.Event("submit", { cancelable: true }));
+  const highlighted = () => manager.views.main.highlight?.id;
+  const mark = (name) => {
+    manager.views[name].render();
+    return manager.views[name].element.querySelector("mark")?.textContent;
+  };
+  query.value = "Needle";
+  scope.value = "main";
+  matchCase.checked = true;
+  manager.tools.open();
+  await expectText(count, "1 of 3");
+  assert.equal(highlighted(), undefined, "opening searches without jumping");
+  next();
+  await expectText(count, "2 of 3");
+  assert.equal(highlighted(), 3);
+  assert.equal(mark("main"), "Needle");
+
+  await feed("[-][Team-Chat] Needle still excluded\nkeep Needle four\n");
+  await expectText(count, "2 of 4");
+  assert.equal(highlighted(), 3);
+  client.preferences.performanceBuffer = 6;
+  manager.prune();
+  await expectText(count, "1 of 3");
+  assert.equal(highlighted(), 3);
+  previous.click();
+  await expectText(count, "3 of 3");
+  assert.equal(highlighted(), 7);
+  next();
+  await expectText(count, "1 of 3");
+  assert.equal(highlighted(), 3);
+
+  scope.value = "secondary";
+  scope.dispatchEvent(new win.Event("input"));
+  await expectText(count, "1 of 2");
+  assert.equal(mark("main"), undefined);
+  assert.equal(mark("secondary"), "Needle");
+  assert.equal(manager.activePanel, "secondary");
+
+  scope.value = "all";
+  scope.dispatchEvent(new win.Event("input"));
+  await expectText(count, "1 of 5");
+  assert.equal(mark("secondary"), "Needle");
+  next();
+  await expectText(count, "2 of 5");
+  assert.equal(mark("secondary"), undefined);
+  assert.equal(mark("main"), "Needle");
+  assert.equal(manager.activePanel, "main");
+
+  query.value = "new search";
+  query.dispatchEvent(new win.Event("input"));
+  const jump = t.mock.method(manager.views.main, "jump");
+  next();
+  await new Promise(setImmediate);
+  assert.equal(jump.mock.callCount(), 0, "a change to the query immediately invalidates navigation");
+
+  query.value = "Needle";
+  scope.value = "main";
+  scope.dispatchEvent(new win.Event("input"));
+  await expectText(count, "1 of 3");
+  manager.updateSettings({ open: false });
+  await expectText(count, "1 of 5");
+  assert.equal(mark("main"), undefined, "routing refresh does not jump to an occurrence");
+});
+
 test("Find keeps pending jumps scoped to the active search and route", async (t) => {
-  for (const action of ["close", "change query", "newer result", "routing change", "output arrives"]) {
+  for (const action of ["close", "change query", "newer result", "routing change", "output arrives", "dispose"]) {
     await t.test(action, async (t) => {
       const { manager, feed, doc, win } = await createOutputApp(t);
       await feed("first needle\nsecond needle\nreplacement\n");
@@ -100,6 +173,8 @@ test("Find keeps pending jumps scoped to the active search and route", async (t)
       } else if (action === "routing change") {
         manager.updateSettings({ open: true, selected: ["team-chat"] });
         await waitForIndex();
+      } else if (action === "dispose") {
+        manager.tools.cancel();
       } else {
         manager.tools.changed();
       }
