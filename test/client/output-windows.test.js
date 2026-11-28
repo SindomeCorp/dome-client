@@ -1537,6 +1537,172 @@ test("virtual rows schedule through the timer when animation frames are unavaila
   view.destroy();
 });
 
+test("virtual scrolling ignores pending jumps and layout clamps but honors the exact tail threshold", async (t) => {
+  const { manager, client, feed, win } = await createOutputApp(t);
+  await feed(Array.from({ length: 100 }, (_, index) => "scroll row " + (index + 1)).join("\n") + "\n");
+  const view = manager.views.main;
+  const active = t.mock.method(view, "onActive", () => {});
+  const schedule = t.mock.method(view, "schedule", () => {});
+  let scrollHeight = 1000;
+  Object.defineProperties(view.element, {
+    clientHeight: { value: 100 },
+    scrollHeight: { get: () => scrollHeight }
+  });
+  const scrollTo = (top) => {
+    view.element.scrollTop = top;
+    view.element.dispatchEvent(new win.Event("scroll"));
+  };
+  client.preferences.scrollUpToPause = true;
+  view.following = false;
+  view.expectedScrollTop = 500;
+  view.pendingJump = true;
+  scrollTo(330);
+  assert.equal(view.expectedScrollTop, 500);
+  assert.equal(schedule.mock.callCount(), 0);
+  assert.equal(active.mock.callCount(), 0);
+
+  view.pendingJump = false;
+  scrollTo(500);
+  assert.equal(schedule.mock.callCount(), 0);
+  view.expectedScrollTop = null;
+  scrollTo(0);
+  assert.equal(view.expectedScrollTop, 0, "the first scroll initializes its reference position");
+  const scheduledBeforeEpsilon = schedule.mock.callCount();
+  const activeBeforeEpsilon = active.mock.callCount();
+  scrollTo(0.01);
+  assert.equal(view.expectedScrollTop, 0.01, "the exact epsilon is still a scroll");
+  assert.equal(active.mock.callCount(), activeBeforeEpsilon + 1);
+  assert.equal(schedule.mock.callCount(), scheduledBeforeEpsilon + 1);
+  assert.equal(view.anchor.id, 1);
+
+  view.setPaused(false);
+  view.expectedScrollTop = 800;
+  const scheduledBeforeGrowth = schedule.mock.callCount();
+  scrollTo(800.25);
+  assert.equal(schedule.mock.callCount(), scheduledBeforeGrowth + 1);
+  assert.equal(view.following, true);
+
+  view.expectedScrollTop = 990;
+  const scheduledBeforeClamp = schedule.mock.callCount();
+  scrollTo(900);
+  assert.equal(schedule.mock.callCount(), scheduledBeforeClamp + 1);
+  assert.equal(view.expectedScrollTop, 900);
+  assert.equal(view.following, true);
+  assert.equal(view.paused, false);
+  view.expectedScrollTop = 990;
+  scrollTo(850);
+  assert.equal(view.paused, true, "a real move above the new maximum still pauses");
+  view.setPaused(false);
+
+  // At exactly epsilon beyond the new maximum, moving to zero is still input.
+  scrollHeight = 100;
+  view.expectedScrollTop = 0.01;
+  scrollTo(0);
+  assert.equal(view.paused, true);
+  assert.equal(view.following, false);
+
+  scrollHeight = 1000;
+  scrollTo(875);
+  assert.equal(view.paused, true);
+  assert.equal(view.following, false);
+  scrollTo(876);
+  assert.equal(view.paused, false);
+  assert.equal(view.following, true);
+  assert.equal(view.unread, 0);
+  assert.equal(view.element.classList.contains("scroll-disabled"), false);
+});
+
+test("virtual keyboard navigation focuses the target without scrolling it again", async (t) => {
+  const { manager, doc, client, win, feed } = await createOutputApp(t);
+  client.preferences.imagePreview = false;
+  await feed("https://media.example/key-focus.png\n" + Array.from({ length: 30 }, (_, index) => "keyboard row " + (index + 2)).join("\n") + "\n");
+  const view = manager.views.main;
+  view.jump(view.index.at(0).id);
+  view.render();
+  const media = view.rows.querySelector("[data-output-media]");
+  const active = t.mock.method(view, "onActive");
+  media.focus();
+  assert.equal(active.mock.calls.at(-1)?.arguments[0], "main");
+  const press = (target, key) => {
+    const event = new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(press(media, "PageDown"), false);
+  assert.equal(doc.activeElement, media);
+  media.click();
+  assert.equal(media.getAttribute("aria-expanded"), "true");
+  assert.ok(view.rows.querySelector("img"));
+
+  const focus = t.mock.method(win.HTMLElement.prototype, "focus");
+  view.element.focus();
+  assert.equal(press(view.element, "PageDown"), true);
+  const target = view.mounted.get(view.index.at(20).id);
+  assert.equal(target.textContent, "keyboard row 21");
+  assert.equal(doc.activeElement, target);
+  assert.deepEqual(focus.mock.calls.at(-1).arguments, [{ preventScroll: true }]);
+  assert.equal(view.pendingJump, false);
+  assert.equal(view.following, false);
+  assert.equal(view.paused, true);
+});
+
+test("virtual scrolling maps a compressed viewport back to the correct logical row", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  const view = manager.views.main;
+  Object.defineProperty(view.element, "clientHeight", { value: 100 });
+  await feed(Array.from({ length: 500 }, (_, index) => "tall row " + (index + 1)).join("\n") + "\n");
+  for (const index of Array.from({ length: 500 }, (_, index) => index)) view.index.measure(index, 25000);
+  const cap = 8000000;
+  const physicalTop = (view.index.prefix(250) + 40) / ((view.index.total - 100) / (cap - 100));
+  view.following = false;
+  view.anchor = null;
+  view.element.scrollTop = physicalTop;
+  view.render();
+  assert.ok(Math.abs(view.element.scrollTop - physicalTop) < 0.001);
+  assert.equal(view.mounted.get(251).textContent, "tall row 251");
+  assert.equal(view.mounted.has(view.index.at(0).id), false);
+  const mountedHeight = [...view.mounted.values()].length * 25000;
+  const physicalLength = parseFloat(view.top.style.height) + mountedHeight + parseFloat(view.bottom.style.height);
+  assert.ok(Math.abs(physicalLength - cap) < 0.001);
+  view.captureAnchor();
+  assert.equal(view.anchor.id, 251);
+  assert.ok(Math.abs(view.anchor.offset - 40) < 0.001);
+
+  view.anchor = { id: view.index.at(0).id, offset: 25001 };
+  view.render();
+  assert.equal(view.anchor.offset, 24999.99, "the first row clamps an out-of-range offset");
+  assert.ok(Math.abs(view.element.scrollTop - view.anchor.offset / view.scale()) < 0.001);
+});
+
+test("virtual scrolling schedules repaints through pause, append, prune, reset, and jump", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  await feed("first retained row\nsecond retained row\nthird retained row\n");
+  const view = manager.views.main;
+  const schedule = t.mock.method(view, "schedule", () => {});
+  const onState = t.mock.method(view, "onState", () => {});
+  const repaint = (action) => {
+    const before = schedule.mock.callCount();
+    action();
+    assert.equal(schedule.mock.callCount(), before + 1);
+  };
+  view.element.scrollTop = 0;
+  repaint(() => view.setPaused(true));
+  assert.deepEqual(view.anchor, { id: 1, offset: 0 });
+  assert.equal(onState.mock.callCount(), 1);
+  repaint(() => view.append({ id: 4, runs: [{ text: "fourth retained row", classes: [], inlineStyles: [] }] }));
+  assert.equal(view.unread, 1);
+  repaint(() => view.prune(2));
+  assert.deepEqual(view.anchor, { id: 2, offset: 0 });
+  repaint(() => assert.equal(view.jump(3), true));
+  assert.equal(view.pendingJump, true);
+  repaint(() => view.setPaused(false));
+  assert.equal(view.unread, 0);
+  assert.equal(view.anchor, null);
+  repaint(() => view.reset());
+  assert.equal(onState.mock.callCount(), 4);
+  assert.equal(view.index.length, 0);
+});
+
 test("virtual output coalesces frames and ignores a late measurement after destruction", (t) => {
   const { window: win } = new JSDOM("<div id=\"output\"></div>", { pretendToBeVisual: true });
   t.after(() => win.close());

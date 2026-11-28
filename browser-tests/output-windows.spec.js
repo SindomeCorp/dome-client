@@ -2031,6 +2031,8 @@ test("dragging the splitter tracks the chosen side and keeps the clamped size af
 });
 
 test("the real client Page Up and Page Down move focus through virtual scrollback", async ({ page }) => {
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previousConnections = await connections();
   await page.goto("/?entry=real");
@@ -2048,6 +2050,8 @@ test("the real client Page Up and Page Down move focus through virtual scrollbac
   const exactRow = (number) => output.locator(`[data-output-id="${number}"]`);
   await expect(exactRow(79)).toHaveText(lines[78]);
   await expect(exactRow(59)).toHaveCount(0);
+  await exactRow(79).click();
+  expect(pageErrors).toEqual([]);
   await exactRow(79).focus();
   expect(await exactRow(79).evaluate(handled, "x")).toBe(false);
 
