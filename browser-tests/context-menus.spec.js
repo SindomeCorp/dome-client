@@ -3070,6 +3070,36 @@ test("the real IDE browses and edits object verbs and properties through the fix
   await expect(label).toBeVisible();
   await ide.getByRole("tab", { name: "Object Browser" }).click();
   await expect(look).toBeVisible();
+  const respond = (kind, payload) => socketFeed(page, "#$# SDWC%%" + kind + "%%" + JSON.stringify(payload) + "\r\n");
+  await respond("VERBS", [" #27 ", [
+    ["#27", " rx ", " zulu* search ", [["this", "none"], "fixture arguments"]],
+    null,
+    ["#27", "", "Alpha", []],
+    ["#27", "", " ", []]
+  ]]);
+  const legacySection = () => ide.locator("section").filter({ has: ide.getByRole("button", { name: "Collapse #27", exact: true }) });
+  await ide.getByRole("button", { name: "Expand #27", exact: true }).click();
+  const legacyVerbs = legacySection();
+  await expect(legacyVerbs.getByRole("button", { name: /^(Alpha|zulu\*)$/ })).toHaveText(["Alpha", "zulu*"]);
+  await expect(legacyVerbs.getByText("this none | fixture arguments", { exact: true })).toBeVisible();
+  await expect(legacyVerbs.getByText("rx", { exact: true })).toBeVisible();
+  await expect(legacyVerbs.getByText("^ search", { exact: true })).toBeVisible();
+  await legacyVerbs.getByRole("button", { name: "zulu*", exact: true }).click();
+
+  await ide.getByRole("tab", { name: "Property Browser" }).click();
+  await respond("PROPS", [" #27 ", [" zulu ", ["#27", "", " Alpha "], ["#27"], " "]]);
+  await ide.getByRole("button", { name: "Expand #27", exact: true }).click();
+  const legacyProps = legacySection();
+  await expect(legacyProps.getByRole("button", { name: /^(Alpha|zulu)$/ })).toHaveText(["Alpha", "zulu"]);
+  await expect(legacyProps.getByRole("button", { name: "Collapse #27", exact: true })).toContainText(
+    "#27 | Owner: none | Parent: none | Permissions: none"
+  );
+  await expect(legacyProps.getByRole("button")).toHaveCount(4);
+  await legacyProps.getByRole("button", { name: "Alpha", exact: true }).click();
+  await expect.poll(commands).toEqual([
+    "#$# SDWC%%VERBS%%#12", "@edit #12:look", "#$# SDWC%%PROPS%%#12", "@edit #12.label",
+    "@edit #27:zulu", "@edit #27.Alpha"
+  ]);
   expect(ideErrors).toEqual([]);
 });
 

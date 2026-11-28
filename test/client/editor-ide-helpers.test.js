@@ -360,6 +360,48 @@ test("editor IDE payload helpers normalize property browser payloads", () => {
   assert.equal(formatObjectPermissions({ r: 1, w: true, f: false, wiz: true, prog: "true" }), "+rw+wiz+prog");
 });
 
+test("IDE browsers tolerate incomplete listings without losing usable metadata", () => {
+  for (const payload of [null, "unavailable", [null, []], { id: " " }]) {
+    assert.equal(normalizeObjectVerbsPayload(payload), null);
+    assert.equal(normalizeObjectPropertiesPayload(payload), null);
+  }
+  assert.deepEqual(normalizeObjectVerbsPayload([" #27 ", null]), { objectId: "#27", rows: [] });
+  assert.deepEqual(normalizeObjectPropertiesPayload([" #27 ", null]), { objectId: "#27", rows: [], objectMeta: null });
+  assert.deepEqual(normalizeObjectVerbsPayload({ id: " #27 ", verbs: "unavailable" }), { objectId: "#27", rows: [] });
+  assert.deepEqual(normalizeObjectVerbsPayload({
+    id: " #27 ",
+    verbs: {
+      unavailable: null,
+      invalid: { name: " " },
+      usable: {
+        name: " search ",
+        args: " this none any ",
+        owner: " #8 ",
+        permissions: " rx ",
+        "last updated": " previous date "
+      }
+    }
+  }), {
+    objectId: "#27",
+    rows: [{
+      verbName: "search",
+      argumentsText: "this none any",
+      owner: "#8",
+      permissions: "rx",
+      lastUpdated: "previous date"
+    }]
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload({
+    id: " #27 ", name: " Example ", owner: " #8 ", parent: " #6 ",
+    flags: "n/a", props: "unavailable"
+  }), {
+    objectId: "#27", rows: [],
+    objectMeta: { name: "Example", owner: "#8", parent: "#6", flags: {} }
+  });
+  assert.equal(formatObjectPermissions({ r: "1", f: true, wizard: "TRUE", programmer: 1, player: "true" }), "+rf+wiz+prog+player");
+  assert.equal(formatObjectPermissions({ r: "0", f: false, wiz: "no", prog: false }), "");
+});
+
 test("editor IDE reducer covers panel, document, object, and property state branches", () => {
   const doc = {
     id: "doc-1",
