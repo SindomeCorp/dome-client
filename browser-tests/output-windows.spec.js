@@ -1628,6 +1628,51 @@ test("a cancelled log snapshot cannot download and a retry reports progress", as
   });
 });
 
+test("Save Session Log uses the chosen stylesheet mode and server-specific filename", async ({ page }) => {
+  const state = async () => (await page.request.get("/fixture/state")).json();
+  const initial = await state();
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await state()).connections).toBeGreaterThan(initial.connections);
+  await page.request.post("/fixture/data", { data: { text: "Fixture export formatting\r\n" } });
+  await expect(page.locator("#lineBuffer")).toContainText("Fixture export formatting");
+
+  const stylesheet = ".fixture-log-marker { color: navy; }";
+  await page.evaluate((stylesheet) => {
+    window.__LOG_EXPORT_CSS__ = stylesheet;
+    window.gameName = "Fixture Game";
+    window.isMultiMud = false;
+  }, stylesheet);
+  const save = page.getByRole("button", { name: "Save session log" });
+  const downloadLog = async () => {
+    const downloading = page.waitForEvent("download");
+    await save.click();
+    const download = await downloading;
+    let html = "";
+    for await (const part of await download.createReadStream()) html += part;
+    return { filename: download.suggestedFilename(), html };
+  };
+  const inline = await downloadLog();
+  expect(inline.filename).toMatch(/^fixture-game\.log\..+\.html$/);
+  expect(inline.html).toContain("<style>" + stylesheet + "</style>");
+  expect(inline.html).not.toContain("https://play.sindome.org/css/client.css");
+  await page.evaluate(() => { window.__LOG_EXPORT_CSS__ = ""; });
+  expect((await downloadLog()).html).toContain("<style></style>");
+
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "General", exact: true }).click();
+  await page.locator("#logcss-option").getByRole("button", { name: "No" }).click();
+  await page.locator("#button-client-options-close").click();
+  await page.evaluate((stylesheet) => {
+    window.isMultiMud = true;
+    window.__LOG_EXPORT_CSS__ = stylesheet;
+  }, stylesheet);
+  const linked = await downloadLog();
+  expect(linked.filename).toMatch(/^dome-client\.log\..+\.html$/);
+  expect(linked.html).toContain("https://play.sindome.org/css/client.css");
+  expect(linked.html).not.toContain(stylesheet);
+  expect(linked.html).toContain("Fixture export formatting");
+});
+
 test("the real client reports a browser log download failure and can retry", async ({ page }) => {
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previousConnections = await connections();
