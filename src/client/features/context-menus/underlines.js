@@ -28,7 +28,7 @@ export function createContextUnderlines(win) {
   if (highlight) registry.set(CONTEXT_UNDERLINE, highlight);
   const painted = new Map();
   const remove = (row) => {
-    for (const range of painted.get(row)?.ranges || []) highlight.delete(range);
+    for (const { range } of painted.get(row)?.ranges || []) highlight.delete(range);
     painted.delete(row);
   };
   return {
@@ -38,7 +38,13 @@ export function createContextUnderlines(win) {
       const key = JSON.stringify(intervals);
       const nodes = projection.nodes.filter((part) => !part.node.parentElement.closest("a"));
       const previous = painted.get(row);
-      if (previous?.key === key && previous.nodes.length === nodes.length && nodes.every((part, index) => previous.nodes[index].node === part.node && previous.nodes[index].length === part.node.length && previous.nodes[index].start === part.start)) return;
+      // Unwrapping Find marks can move live Range boundaries even when the text nodes are reused.
+      if (previous?.key === key && previous.nodes.length === nodes.length
+        && nodes.every((part, index) => previous.nodes[index].node === part.node
+          && previous.nodes[index].length === part.node.length && previous.nodes[index].start === part.start)
+        && previous.ranges.every(({ range, node, startOffset, endOffset }) =>
+          range.startContainer === node && range.startOffset === startOffset
+          && range.endContainer === node && range.endOffset === endOffset)) return;
       remove(row);
       const ranges = [];
       for (const part of nodes) {
@@ -46,11 +52,14 @@ export function createContextUnderlines(win) {
           const start = Math.max(interval.start, part.start);
           const end = Math.min(interval.end, part.end);
           if (start >= end) continue;
+          const node = part.node;
+          const startOffset = start - part.start;
+          const endOffset = end - part.start;
           const range = doc.createRange();
-          range.setStart(part.node, start - part.start);
-          range.setEnd(part.node, end - part.start);
+          range.setStart(node, startOffset);
+          range.setEnd(node, endOffset);
           highlight.add(range);
-          ranges.push(range);
+          ranges.push({ range, node, startOffset, endOffset });
         }
       }
       painted.set(row, { key, ranges, nodes: nodes.map((part) => ({ node: part.node, length: part.node.length, start: part.start })) });

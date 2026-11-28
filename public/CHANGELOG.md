@@ -47,6 +47,7 @@ All notable changes to this project will be documented in this file.
 - Keep open command hints aligned with the input when the window resizes or scrolls.
 - Disable command hints only when the URL sets `ac` to `no`.
 - Close selected-output context menus when part of their selection is removed from scrollback.
+- Preserve output context-menu underlines when closing Find or moving to another match.
 
 ## 2026-11-27
 

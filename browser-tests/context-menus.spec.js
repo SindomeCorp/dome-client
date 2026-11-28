@@ -387,6 +387,14 @@ test("context menus: optional underlines follow active regex rules without chang
   await expect.poll(() => underlinedText(row)).toBe("#123:look#456.name");
   expect(await row.innerHTML()).toBe(html);
   expect(await row.evaluate((element, name) => window.getComputedStyle(element, "::highlight(" + name + ")").textDecorationLine, CONTEXT_UNDERLINE)).toBe("underline");
+  await page.locator("#button-output-find").click();
+  const query = page.locator("#output-find-query");
+  await query.fill("#123:look");
+  await expect(row.locator("mark")).toHaveText(["#12", "3:look"]);
+  await expect.poll(() => underlinedText(row)).toBe("#123:look#456.name");
+  await query.press("Escape");
+  await expect(row.locator("mark")).toHaveCount(0);
+  await expect.poll(() => underlinedText(row)).toBe("#123:look#456.name");
   await rightText(page, row, 10);
   await expect(page.getByRole("menuitem")).toHaveText(["Copy to Clipboard"]);
   await page.getByRole("menuitem", { name: "Copy to Clipboard", exact: true }).click();

@@ -45,6 +45,13 @@ test("paint-only underlines cross ANSI and Find spans, skip links, reuse ranges 
   manager.update(row, projectOutputRow(row), [{ start: 6, end: 18 }, { start: 19, end: 23 }]);
   assert.equal([...highlight].map((range) => range.toString()).join(""), "#123:inspect");
   assert.equal(row.innerHTML, marked);
+  const mark = row.querySelector("mark");
+  const moved = mark.firstChild;
+  mark.replaceWith(moved);
+  assert.equal(moved.parentElement, row.querySelector(".ansi"));
+  manager.update(row, projectOutputRow(row), [{ start: 6, end: 18 }, { start: 19, end: 23 }]);
+  assert.equal([...highlight].map((range) => range.toString()).join(""), "#123:inspect");
+  assert.ok([...highlight].some((range) => range.startContainer === moved && range.endContainer === moved));
   manager.update(row, projectOutputRow(row), []);
   assert.equal(highlight.size, 0);
 });

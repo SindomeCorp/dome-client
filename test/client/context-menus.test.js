@@ -115,6 +115,58 @@ test("late underline matches cannot paint changed or detached output", { timeout
   assert.equal(window.CSS.highlights.get(CONTEXT_UNDERLINE).size, 0);
 });
 
+test("cached output underlines follow replacement text nodes without matching unchanged text again", async (t) => {
+  const { controller, doc, window } = await fixture(t, undefined, { underline: true });
+  window.Highlight = Set;
+  window.CSS = { highlights: new Map() };
+  const copy = t.mock.fn();
+  Object.defineProperty(window.navigator, "clipboard", { value: { writeText: copy } });
+  const advance = controlOutputTimers(t);
+  const output = doc.createElement("div");
+  const row = doc.createElement("div");
+  output.append(row);
+  doc.body.append(output);
+  const render = () => {
+    const first = doc.createElement("span");
+    first.textContent = "#12";
+    const second = doc.createElement("mark");
+    second.textContent = "3";
+    row.replaceChildren(first, second);
+    return [first.firstChild, second.firstChild];
+  };
+  const originalNodes = render();
+  const pending = Promise.withResolvers();
+  const match = controller.match.bind(controller);
+  const request = t.mock.method(controller, "match", async (text) => {
+    await pending.promise;
+    return match(text);
+  });
+  controller.bindOutput(output, window);
+  await advance();
+  assert.equal(request.mock.callCount(), 1);
+
+  const replacedWhilePending = render();
+  pending.resolve();
+  // Leave the observer's warm timer pending so the worker must project the current nodes.
+  await new Promise(resolve => setImmediate(resolve));
+  const highlightedNodes = () => [...window.CSS.highlights.get(CONTEXT_UNDERLINE)].map((range) => range.startContainer);
+  assert.equal(highlightedNodes().length, 2);
+  assert.ok(highlightedNodes().every((node, index) => node === replacedWhilePending[index]));
+  assert.ok(highlightedNodes().every((node) => !originalNodes.includes(node)));
+
+  const replacedAfterMatching = render();
+  await advance();
+  assert.equal(highlightedNodes().length, 2);
+  assert.ok(highlightedNodes().every((node, index) => node === replacedAfterMatching[index]));
+  assert.equal(request.mock.callCount(), 1, "markup-only changes reuse the cached text match");
+  row.focus();
+  const key = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  row.dispatchEvent(key);
+  assert.equal(key.defaultPrevented, true);
+  doc.querySelector("[role=menuitem]").click();
+  assert.deepEqual(copy.mock.calls[0].arguments, ["#123"]);
+});
+
 test("Context Menus Basic and Advanced tabs default to Basic and support keyboard navigation", async (t) => {
   const { doc, window } = await fixture(t);
   setupClientOptionsTabs({ root: doc });
