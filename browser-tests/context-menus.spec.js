@@ -930,6 +930,45 @@ test("right-click copies a reverse selection and leaves unrelated plain text nat
   expect(await page.evaluate(() => window.contextSent)).toEqual([]);
 });
 
+test("selection context menus include each edge and keep adjacent points native", async ({ page }) => {
+  await start(page);
+  await feed(page, "before selected words after\nbelow\n");
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "before selected words after" });
+  await row.focus();
+  const rect = await row.evaluate(async (element) => {
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+    document.getSelection().setBaseAndExtent(text, 7, text, 21);
+    document.dispatchEvent(new Event("selectionchange"));
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+    return document.getSelection().getRangeAt(0).getClientRects()[0].toJSON();
+  });
+  expect(rect.width).toBeGreaterThan(0);
+  expect(rect.height).toBeGreaterThan(0);
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const menu = page.getByRole("menu", { name: "Selected output actions" });
+  const openAt = (x, y) => row.evaluate((element, point) => {
+    const event = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+    // Keep the fractional boundary coordinates measured by the browser.
+    Object.defineProperties(event, { clientX: { value: point.x }, clientY: { value: point.y } });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, { x, y });
+  for (const [outsideX, outsideY] of [[rect.left - 1, y], [rect.right + 1, y], [x, rect.top - 1], [x, rect.bottom + 1]]) {
+    expect(await openAt(outsideX, outsideY)).toBe(false);
+    await expect(menu).toHaveCount(0);
+  }
+  for (const [edgeX, edgeY] of [[rect.left, y], [rect.right, y], [x, rect.top], [x, rect.bottom]]) {
+    expect(await openAt(edgeX, edgeY)).toBe(true);
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await expect(page.locator("#lineBuffer")).toBeFocused();
+  await page.keyboard.press("Shift+F10");
+  await menu.getByRole("menuitem", { name: "Copy selected text" }).click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("selected words");
+});
+
 test("context-menu Copy follows visible selection offsets after plain and ANSI-split host tags", async ({ page }) => {
   await page.context().addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { async writeText(text) { window.contextCopied = text; } } });

@@ -35,7 +35,7 @@ function localMatcher() {
   };
 }
 
-async function fixture(t, saved, preferences) {
+async function fixture(t, saved, preferences, matcherFactory = localMatcher) {
   const html = await ejs.renderFile("views/partials/context-menus-options.ejs", {});
   const { window } = new JSDOM("<div id='context-menu-notice' hidden></div>" + html, { url: "http://localhost", pretendToBeVisual: true });
   window.localStorage.setItem(CONTEXT_MENUS_KEY, saved || JSON.stringify(referenceContextMenus()));
@@ -43,7 +43,7 @@ async function fixture(t, saved, preferences) {
   const sends = [];
   const scratches = [];
   const client = { socketState: 1, socket: { emit: (...args) => sends.push(args) }, openIDE: (editor) => scratches.push(editor) };
-  const controller = setupContextMenus({ client, doc: window.document, win: window, matcherFactory: localMatcher });
+  const controller = setupContextMenus({ client, doc: window.document, win: window, matcherFactory });
   await controller.ready;
   t.after(() => { controller.destroy(); window.close(); });
   return { window, doc: window.document, client, controller, sends, scratches };
@@ -263,14 +263,65 @@ test("explicit typed actions reject stale sessions and never substitute selectio
   controller.activate(rule.actions[1], context);
   assert.deepEqual(sends, [["input", "@verbs #123"]]);
   assert.throws(() => controller.activate(rule.actions[1], { ...context, kind: "selection", text: "@quit" }), /Selections/);
+  for (const stale of [{ revision: context.revision - 1 }, { profile: "other" }]) {
+    assert.throws(() => controller.activate(rule.actions[1], { ...context, ...stale }), /changed/);
+  }
   client.socketState = 0;
+  assert.throws(() => controller.activate(rule.actions[1], context), /Connect/);
+  client.socketState = 1;
+  delete client.socket;
   assert.throws(() => controller.activate(rule.actions[1], context), /Connect/);
   controller.resetSession();
   assert.throws(() => controller.activate(rule.actions[1], context), /changed/);
   const selection = { ...context, kind: "selection", session: controller.session, text: "\n@quit\n.\n" };
   controller.activate(controller.active().profile.selectionActions[1], selection);
   assert.deepEqual(scratches, [{ contextScratch: true, buffer: selection.text }]);
+  delete client.openIDE;
+  assert.throws(() => controller.activate(controller.active().profile.selectionActions[1], selection), /IDE is not available/);
   assert.equal(sends.length, 1);
+});
+
+test("context menu teardown stops the notice timer and detaches Options and output controls", async (t) => {
+  const workers = [];
+  const config = referenceContextMenus();
+  config.profiles.push({ ...config.profiles[0], id: "fixture", label: "Fixture role" });
+  const { controller, doc, window } = await fixture(t, JSON.stringify(config), undefined, () => {
+    const worker = localMatcher();
+    workers.push(t.mock.method(worker, "destroy"));
+    return worker;
+  });
+  const output = doc.createElement("div");
+  const row = doc.createElement("div");
+  row.textContent = "#123";
+  output.append(row);
+  doc.body.append(output);
+  assert.equal(controller.bindOutput(null, window), undefined);
+  assert.equal(typeof controller.bindOutput(output, window), "function");
+  assert.equal(controller.bindOutput(output, window), undefined);
+  const removeOutputListener = t.mock.method(output, "removeEventListener");
+  const scheduled = t.mock.method(window, "setTimeout");
+  const cancelled = t.mock.method(window, "clearTimeout");
+  const match = t.mock.method(controller, "match");
+  controller.update({ override: true, profile: "fixture" });
+  const notice = scheduled.mock.calls.find(({ arguments: args }) => args[1] === 4000);
+  assert.ok(notice);
+  assert.match(doc.querySelector("#context-menu-notice").textContent, /Fixture role/);
+
+  controller.destroy();
+  assert.equal(workers.at(-1).mock.callCount(), 1);
+  assert.ok(removeOutputListener.mock.calls.some(({ arguments: args }) => args[0] === "contextmenu"));
+  assert.ok(cancelled.mock.calls.some(({ arguments: args }) => args[0] === notice.result));
+  const checkbox = doc.querySelector("#context-menu-override");
+  checkbox.checked = false;
+  checkbox.dispatchEvent(new window.Event("change"));
+  assert.equal(controller.preferences.override, true);
+
+  row.textContent = "After teardown #123";
+  await new Promise((resolve) => window.setTimeout(resolve, 0));
+  assert.equal(match.mock.callCount(), 0);
+  assert.equal(row.dispatchEvent(new window.KeyboardEvent("keydown", {
+    key: "F10", shiftKey: true, bubbles: true, cancelable: true
+  })), true);
 });
 
 test("saved invalid JSON falls back safely and OOB accepts only IDs across fragments", async (t) => {
