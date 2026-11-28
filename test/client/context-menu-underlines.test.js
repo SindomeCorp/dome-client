@@ -74,14 +74,26 @@ test("output panes share a document highlight without clearing each other and re
   second.clear();
 });
 
-test("unsupported browsers leave output unchanged", (t) => {
-  const { window } = new JSDOM("<div id='row'>#123</div>");
-  t.after(() => window.close());
-  assert.equal(supportsContextUnderlines(window), false);
-  const row = window.document.querySelector("#row");
-  const manager = createContextUnderlines(window);
-  manager.update(row, projectOutputRow(row), [{ start: 0, end: 4 }]);
-  manager.prune([]);
-  manager.clear();
-  assert.equal(row.innerHTML, "#123");
+test("unsupported or incomplete highlight APIs leave output unchanged", async (t) => {
+  const cases = [
+    ["missing Highlight", { CSS: { highlights: new Map() } }],
+    ["missing CSS", { Highlight: Set, CSS: undefined }],
+    ["missing registry", { Highlight: Set, CSS: {} }],
+    ["missing set", { Highlight: Set, CSS: { highlights: { get() {} } } }],
+    ["missing get", { Highlight: Set, CSS: { highlights: { set() {} } } }]
+  ];
+  for (const [name, features] of cases) {
+    await t.test(name, (t) => {
+      const { window } = new JSDOM("<div id='row'>#123</div>");
+      t.after(() => window.close());
+      Object.assign(window, features);
+      assert.equal(supportsContextUnderlines(window), false);
+      const row = window.document.querySelector("#row");
+      const manager = createContextUnderlines(window);
+      manager.update(row, projectOutputRow(row), [{ start: 0, end: 4 }]);
+      manager.prune([]);
+      manager.clear();
+      assert.equal(row.innerHTML, "#123");
+    });
+  }
 });

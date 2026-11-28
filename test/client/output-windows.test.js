@@ -166,6 +166,71 @@ test("custom rule UI validates, tests, edits and confirms removal", async (t) =>
   assert.equal(manager.settings.selected.length, 0);
 });
 
+test("discarding custom filter previews releases routing work without disabling the saved rule", { timeout: 5000 }, async (t) => {
+  let next = Promise.withResolvers();
+  const { manager, doc, win, client, messages } = await createOutputApp(t, {
+    workerFactory() {
+      let receive;
+      return {
+        addEventListener(type, listener) { if (type === "message") receive = listener; },
+        postMessage(request) {
+          const reply = (response) => receive({ data: { id: request.id, ...response } });
+          next.resolve({ request, reply });
+          next = Promise.withResolvers();
+        },
+        terminate() {}
+      };
+    }
+  });
+  const post = (trigger) => {
+    const request = next.promise;
+    trigger();
+    return request;
+  };
+  const rule = { id: "custom-saved", name: "Saved rule", pattern: "^live", ignoreCase: false };
+  manager.updateSettings({ open: true, selected: [rule.id], custom: [rule] });
+  doc.querySelector("[data-filter-group=custom]").click();
+
+  const edit = () => doc.querySelector("[aria-label='Edit Saved rule']").click();
+  const testPreview = () => doc.querySelector("#output-rule-test").click();
+  const sample = doc.querySelector("#output-rule-sample");
+  const result = doc.querySelector("#output-rule-test-result");
+  const liveBefore = await post(() => client.parseSocketData("live before\n"));
+  assert.deepEqual(liveBefore.request.lines, ["live before"]);
+
+  edit();
+  sample.value = "live queued sample";
+  testPreview();
+  assert.equal(manager.runner.pendingLines, 2);
+  doc.querySelector("#output-rule-cancel").click();
+  assert.equal(manager.runner.pendingLines, 1, "canceled preview should leave only the real output pending");
+  liveBefore.reply({ matches: [true] });
+  await manager.idle();
+  assert.equal(manager.runner.pendingLines, 0);
+
+  edit();
+  sample.value = "live active sample";
+  const preview = await post(testPreview);
+  assert.deepEqual(preview.request.lines, ["live active sample"]);
+  assert.equal(manager.runner.pendingLines, 1);
+  sample.value = "changed sample";
+  sample.dispatchEvent(new win.Event("input", { bubbles: true }));
+  assert.equal(manager.runner.pendingLines, 0, "edited input should release the active preview");
+  preview.reply({ error: "Discarded preview should not suspend the saved rule" });
+  assert.equal(manager.runner.suspended.has(rule.id), false);
+  assert.equal(messages.length, 0);
+  assert.equal(result.textContent, "");
+
+  const liveAfter = await post(() => client.parseSocketData("live after\n"));
+  assert.deepEqual(liveAfter.request.lines, ["live after"]);
+  assert.deepEqual(liveAfter.request.rules.map(({ id }) => id), [rule.id]);
+  liveAfter.reply({ matches: [true] });
+  await manager.idle();
+  assert.equal(manager.runner.pendingLines, 0);
+  const index = manager.views.secondary.index;
+  assert.deepEqual(Array.from({ length: index.length }, (_, i) => recordText(index.at(i))), ["live before", "live after"]);
+});
+
 test("preference exports round-trip output windows and older files preserve them", async (t) => {
   const { manager } = await createOutputApp(t);
   manager.updateSettings({ position: "top", selected: ["ooc-chat"] });
