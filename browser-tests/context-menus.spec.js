@@ -219,6 +219,11 @@ test("context menus: wildcard channel tags rewind in every profile only after ex
   await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
   const connected = await fixtureState(page);
   const sent = [];
+  const settlePointerTarget = async (row) => {
+    await row.scrollIntoViewIfNeeded();
+    // Following output can scroll on the next render and dismiss the menu.
+    await row.evaluate(() => new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))));
+  };
   for (const id of ["player", "gm", "programmer"]) {
     await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%" + JSON.stringify(id) + "\r\n");
     await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: " + ({ player: "Player", gm: "GM", programmer: "Programmer" })[id] + " (selected by server)");
@@ -227,6 +232,7 @@ test("context menus: wildcard channel tags rewind in every profile only after ex
       await socketFeed(page, "Tag [" + sign + "][" + name.slice(0, 2) + "\u001b[32m" + name.slice(2) + "\u001b[0m] synthetic text\r\n");
       const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Tag " + tag + " synthetic text" }).last();
       await expect(row).toBeVisible();
+      await settlePointerTarget(row);
       await expect.poll(async () => { await rightText(page, row, 10); return page.getByRole("menuitem").allTextContents(); }).toEqual(["@rewind"]);
       expect((await fixtureState(page)).commands.slice(connected.commands.length)).toEqual(sent);
       await page.getByRole("menuitem", { name: "@rewind", exact: true }).click();
@@ -250,6 +256,7 @@ test("context menus: wildcard channel tags rewind in every profile only after ex
     await socketFeed(page, boundaryText + "\r\n");
     const boundary = page.locator("#lineBuffer [data-output-id]").last();
     await expect(boundary).toHaveText(boundaryText);
+    await settlePointerTarget(boundary);
     await expect.poll(async () => {
       await rightText(page, boundary, 5);
       return page.getByRole("menuitem").allTextContents();
@@ -1608,6 +1615,24 @@ test("context menus: real bundle sends GM Look only on explicit activation", asy
   await expect.poll(readSent).toEqual(["look #123"]);
 });
 
+test("context menus: a horizontal scroll inside a nowrap row dismisses its menu", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => { window.outputTest.client.preferences.sdwcNowrapBlocks = true; });
+  await feed(page, "#$# SDWC-START-NOWRAP\nGrid #123" + " wide column".repeat(120) + "\n#$# SDWC-END-NOWRAP\n");
+  const row = page.locator("#lineBuffer .output-nowrap-row").filter({ hasText: "Grid #123" });
+  const menu = page.getByRole("menu", { name: "Reference actions", exact: true });
+  await expect(row).toBeVisible();
+  await expect.poll(async () => { await rightText(page, row, 6); return menu.count(); }).toBe(1);
+  const scrolled = await row.evaluate((element) => {
+    element.scrollLeft += 48;
+    return element.scrollLeft;
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  await expect(menu).toHaveCount(0);
+  await expect(row).toBeVisible();
+  expect(await page.evaluate(() => window.contextCopied)).toBeUndefined();
+});
+
 test("context menus: grouped targets support keyboard, bounded positioning, atomic reload and selection precedence", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 460 });
   await page.context().addInitScript(() => {
@@ -1617,7 +1642,7 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   await page.goto("/?entry=real");
   await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
   const connected = await fixtureState(page);
-  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"programmer\"\nNeighbor #999 and #12\u001b[31m3:inspect\u001b[0m\n");
+  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"programmer\"\n" + "fixture scrollback\n".repeat(40) + "Neighbor #999 and #12\u001b[31m3:inspect\u001b[0m\n");
   await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Programmer (selected by server)");
   const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Neighbor #999 and #123:inspect" });
   await expect(row).toBeVisible();
@@ -1665,6 +1690,7 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.x).toBeLessThan(point.x - 1);
+  expect(box.y).toBeLessThan(point.y - 1);
   expect(box.x + box.width).toBeLessThanOrEqual(760);
   expect(box.y + box.height).toBeLessThanOrEqual(460);
   expect(await menu.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
@@ -1715,6 +1741,16 @@ test("context menus: grouped targets support keyboard, bounded positioning, atom
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group").nth(1)).toHaveAttribute("aria-label", "Object #123");
+
+  const scrolled = await page.locator("#lineBuffer").evaluate((element) => {
+    const start = element.scrollTop;
+    element.scrollTop -= 24;
+    return element.scrollTop < start;
+  });
+  expect(scrolled).toBe(true);
+  await expect(menu).toHaveCount(0);
+  await expect(row).toBeAttached();
+  expect((await fixtureState(page)).commands.slice(connected.commands.length)).toEqual(["@show #123"]);
 });
 
 test("context menus: missing and invalid role files fall back and recover on Options reload", async ({ page }) => {

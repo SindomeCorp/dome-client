@@ -1181,6 +1181,57 @@ test("a match failure from a disposed output cannot report into its replacement"
   assert.ok(doc.querySelector("[role=menuitem]"));
 });
 
+test("output bindings preserve tab order and release open menus on disposal", async (t) => {
+  const { controller, doc, window } = await fixture(t);
+  Object.defineProperty(window.navigator, "clipboard", { value: { async writeText() {} } });
+  window.Highlight = Set;
+  window.CSS = { highlights: new Map() };
+  controller.update({ underline: true });
+  const output = doc.createElement("div");
+  output.tabIndex = -1;
+  const row = doc.createElement("div");
+  row.tabIndex = 1;
+  row.textContent = "Output #123";
+  const defaultRow = doc.createElement("div");
+  defaultRow.textContent = "Output #456";
+  output.append(row, defaultRow);
+  const defaultOutput = doc.createElement("div");
+  doc.body.append(output, defaultOutput);
+  const dispose = controller.bindOutput(output, window);
+  controller.bindOutput(defaultOutput, window);
+  assert.equal(output.tabIndex, -1, "an existing output tab order is preserved");
+  assert.equal(defaultOutput.tabIndex, 0, "an output without a tab order becomes keyboard reachable");
+
+  const open = () => {
+    const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  let opened = false;
+  for (let attempt = 0; attempt < 40 && !opened; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    opened = open();
+  }
+  assert.equal(opened, true);
+  assert.equal(row.tabIndex, 1);
+  assert.equal(defaultRow.getAttribute("tabindex"), "-1");
+  assert.ok(doc.querySelector("[role=menuitem]"));
+  const highlight = window.CSS.highlights.get(CONTEXT_UNDERLINE);
+  assert.ok([...highlight].some((range) => range.toString() === "#123"));
+
+  const schedule = t.mock.method(window, "setTimeout");
+  dispose();
+  assert.equal(doc.querySelector("[role=menu]"), null);
+  assert.equal(highlight.size, 0);
+  assert.equal(open(), false, "the disposed host no longer consumes menu shortcuts");
+
+  output.append(doc.createComment("changed after disposal"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(schedule.mock.callCount(), 0, "changes to the old output must not wake the disposed binding");
+  controller.update({ underline: false });
+  assert.equal(schedule.mock.callCount(), 1, "only the remaining output binding receives preference refreshes");
+});
+
 test("queued output removed and reattached before matching is not stranded in a pending cache entry", async (t) => {
   const { controller, doc, window } = await fixture(t);
   const output = doc.createElement("div");
