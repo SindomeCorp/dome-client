@@ -3569,6 +3569,75 @@ test("real split output uses updated filters after an obsolete routing worker fa
   expect(workerRequests).toBe(2);
 });
 
+test("real Connect keeps focus on the password field after dismissing the character picker", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("stored-users", JSON.stringify(["alpha", "backup"]));
+    window.localStorage.setItem("user-alpha-passwd", JSON.stringify("fixture-alpha"));
+    window.localStorage.setItem("user-backup-passwd", JSON.stringify("fixture-backup"));
+  });
+  await page.goto("/fixture/connect/");
+  const picker = page.locator("#user-picker");
+  const toggle = picker.locator(".dropdown-toggle");
+  const password = page.getByLabel("PASSWORD", { exact: true });
+  await expect(picker.locator(".user-picker-label")).toHaveText("alpha");
+  await expect(password).toHaveValue("fixture-alpha");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(picker.getByText("alpha", { exact: true }).last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
+
+  await toggle.click();
+  await password.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(password).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await expect(password).toHaveValue("fixture-alpha!");
+});
+
+test("real Connect follows saved TLS independently for each host and port", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("game-transport-tls:secure-fixture.invalid:7443", "true");
+    window.localStorage.setItem("game-transport-tls:secure-fixture.invalid:7444", "false");
+    window.localStorage.setItem("game-transport-tls:other-fixture.invalid:7444", "true");
+  });
+  await page.route("**/player-client/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" }));
+  await page.goto("/fixture/connect/?multi=1");
+  const host = page.getByLabel("HOSTNAME", { exact: true });
+  const port = page.getByLabel("PORT", { exact: true });
+  const tls = page.getByLabel("Use TLS", { exact: true });
+  await expect(host).toHaveValue("secure-fixture.invalid");
+  await expect(port).toHaveValue("7443");
+  await expect(tls).toBeChecked();
+  await port.fill("7444");
+  await expect(tls).not.toBeChecked();
+  await host.fill("other-fixture.invalid");
+  await expect(tls).toBeChecked();
+
+  const change = (target, value) => target.evaluate((element, value) => {
+    element.value = value;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+  await change(port, "7443");
+  await expect(tls).not.toBeChecked();
+  await change(host, "secure-fixture.invalid");
+  await expect(tls).toBeChecked();
+  await host.fill("other-fixture.invalid");
+  await expect(tls).not.toBeChecked();
+  await tls.check();
+  await page.getByRole("button", { name: "Connect Now", exact: true }).click();
+  await expect(page).toHaveTitle("Local navigation fixture");
+  const destination = new URL(page.url());
+  expect(destination.pathname).toBe("/player-client/");
+  expect(Object.fromEntries(destination.searchParams)).toEqual({
+    gh: "other-fixture.invalid", gp: "7443", transport_mode: "tls"
+  });
+  expect(await page.evaluate(() => window.localStorage.getItem("game-transport-tls:other-fixture.invalid:7443"))).toBe("true");
+});
+
 test("real command history search recalls and edits commands without sending them", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("my-input-buffer", JSON.stringify(["look", "say Alpha", "say Alpha", "pose alphabet", "say other"]));

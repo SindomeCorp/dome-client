@@ -38,6 +38,7 @@ All notable changes to this project will be documented in this file.
 - Reject malformed preference imports without applying settings from outside the preferences object.
 - Keep an older preference file from overwriting a newer import or interrupting a reset.
 - Report preference download failures and release temporary download links so exporting can be retried.
+- Keep focus on the password field when a click dismisses the saved-character picker.
 
 ## 2026-11-27
 

@@ -56,6 +56,21 @@ app.post("/fixture/game-ready", (_req, res) => {
 app.get("/fixture/state", (_req, res) => res.json({
   commands, connections, waitingForGame: [...waitingForGame].map(socket => socket.conn.transport.name)
 }));
+app.get("/fixture/connect/", async (req, res) => {
+  const multi = req.query.multi === "1";
+  const html = await ejs.renderFile(root + "views/connect-as.ejs", {
+    req, isMultiMud: multi, mudTlsEnabled: multi,
+    mooName: "Connect fixture", mooHostname: "secure-fixture.invalid", mooPort: "7443",
+    session: { user: { chars: [{ name: "alpha" }] } },
+    connected: () => ({ count: 0, games: [] }), showWebsiteAuth: false, signupUrl: "",
+    version: "fixture", decache: (value) => value, clientOptionGroups: CLIENT_OPTION_GROUPS,
+    outputWindows: { enabled: false }, contextMenus: { enabled: false }, shortenEnabled: false
+  });
+  res.type("html").send(`<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/css/client.css">
+${html}`);
+});
 app.get("/runtime.js", (_req, res) => res.type("js").send(bundled.outputFiles[0].text));
 app.use("/profiles", express.static(root + "data/profiles", { dotfiles: "ignore", index: false }));
 app.use(express.static(root + "public"));
