@@ -361,6 +361,72 @@ test("context menus: an empty available registry disables menus and can recover 
   await expect(page.locator("#context-menu-override")).toBeEnabled();
 });
 
+test("native underline ranges repair a moved container even when both offsets survive", async ({ page }) => {
+  await page.context().addInitScript((config) => {
+    window.localStorage.setItem("dc-context-menus", JSON.stringify(config));
+    window.localStorage.setItem("dc-context-menus-preferences", JSON.stringify({ underline: true }));
+  }, referenceContextMenus());
+  const previous = (await fixtureState(page)).connections;
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(previous);
+  await expect(page.locator("#inputBuffer")).toBeFocused();
+
+  for (const [edge, text] of [["start", "abc #123 first"], ["end", "abc #123 second"]]) {
+    await socketFeed(page, text + "\n");
+    const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: text });
+    await expect(row).toBeVisible();
+    await row.evaluate((element, edge) => {
+      const text = element.textContent;
+      element.replaceChildren();
+      if (edge === "start") {
+        for (let index = 0; index < 4; index++) element.append(document.createElement("span"));
+      }
+      element.append(document.createTextNode(text));
+    }, edge);
+    const rangeState = () => row.evaluate((element, name) => {
+      const node = [...element.childNodes].find((child) => child.nodeType === window.Node.TEXT_NODE);
+      const ranges = [...(window.CSS.highlights.get(name) || [])];
+      const range = ranges.find((item) => element.contains(item.startContainer));
+      return range && {
+        startInText: range.startContainer === node,
+        endInText: range.endContainer === node,
+        offsets: [range.startOffset, range.endOffset],
+        text: range.toString()
+      };
+    }, CONTEXT_UNDERLINE);
+    const intact = { startInText: true, endInText: true, offsets: [4, 8], text: "#123" };
+    await expect.poll(rangeState).toEqual(intact);
+
+    const changed = await row.evaluate((element, { edge, name }) => {
+      const node = element.lastChild;
+      const range = [...window.CSS.highlights.get(name)].find((item) => item.startContainer === node);
+      if (edge === "start") {
+        // Split off the boundary, then merge the surviving text back into the original node.
+        const head = node.splitText(0);
+        const tail = head.splitText(6);
+        element.insertBefore(node, tail);
+        node.appendData(head.data);
+        head.remove();
+        element.normalize();
+      } else {
+        const tail = node.splitText(6);
+        // Empty siblings make the new child offset equal the old text offset.
+        for (let index = 0; index < 7; index++) element.insertBefore(document.createElement("span"), tail);
+        node.appendData(tail.data);
+        tail.remove();
+      }
+      return {
+        sameNode: node.parentNode === element,
+        parentBoundary: (edge === "start" ? range.startContainer : range.endContainer) === element,
+        offsets: [range.startOffset, range.endOffset]
+      };
+    }, { edge, name: CONTEXT_UNDERLINE });
+    expect(changed).toEqual({ sameNode: true, parentBoundary: true, offsets: [4, 8] });
+    await expect(row).toHaveText(text);
+    await expect.poll(rangeState).toEqual(intact);
+  }
+});
+
 test("context menus: optional underlines follow active regex rules without changing selection or first-click menus", async ({ page }) => {
   await page.context().addInitScript((config) => { if (!window.localStorage.getItem("dc-context-menus")) window.localStorage.setItem("dc-context-menus", JSON.stringify(config)); }, referenceContextMenus());
   await page.context().addInitScript(() => {

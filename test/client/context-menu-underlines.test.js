@@ -116,6 +116,24 @@ test("moving a character out of a link makes the full reference underlineable", 
   assert.deepEqual([...highlight].map((range) => range.toString()), ["#123"]);
 });
 
+test("underlines follow the eligible text node when preview markup changes", (t) => {
+  const win = browser(t, "<div id='row'><span>#123</span><span data-preview-for='fixture'>#123</span></div>");
+  const row = win.document.querySelector("#row");
+  const [original, replacement] = row.children;
+  const manager = createContextUnderlines(win);
+  const update = () => manager.update(row, projectOutputRow(row), [{ start: 0, end: 4 }]);
+  update();
+  const highlight = win.CSS.highlights.get(CONTEXT_UNDERLINE);
+  assert.equal([...highlight][0].startContainer, original.firstChild);
+
+  original.dataset.previewFor = "fixture";
+  delete replacement.dataset.previewFor;
+  assert.equal(projectOutputRow(row).text, "#123");
+  update();
+  assert.equal(highlight.size, 1);
+  assert.equal([...highlight][0].startContainer, replacement.firstChild);
+});
+
 test("pruning removes only retired underlines and excludes empty intersections", (t) => {
   const win = browser(t, "<div id='retired'><span>before </span><span>#123</span><span> after</span></div><div id='kept'>#456</div>");
   const retired = win.document.querySelector("#retired");
