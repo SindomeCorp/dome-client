@@ -957,6 +957,20 @@ test("scaled scrollback redistributes gaps around distant selection endpoints", 
   assert.ok(Math.abs(tail.physical - 8_000_000) <= cssRounding);
   assert.equal(first.isConnected, false);
   assert.equal(last.isConnected, true);
+
+  view.jump(16);
+  view.render();
+  assert.ok(parseFloat(view.bottom.style.height) > 0);
+  assert.ok(Math.abs(geometry().physical - 8_000_000) <= cssRounding);
+  // A native clamp may arrive before the frame that reapplies the paused anchor.
+  view.element.scrollTop = 0;
+  view.prune(2);
+  assert.deepEqual(view.anchor, { id: 16, offset: 0 });
+  view.prune(33);
+  view.render();
+  assert.equal(view.index.length, 0);
+  assert.equal(view.top.style.height, "0px");
+  assert.equal(view.bottom.style.height, "0px");
 });
 
 test("the first selected row after the render window counts toward the physical scroll height", async (t) => {
@@ -1502,6 +1516,8 @@ test("virtual rows retire distant selection spacers when the selection clears or
     return spacer;
   };
   const previous = pinSelection();
+  view.render();
+  assert.equal(view.rows.querySelector(".output-spacer"), previous);
   selection.removeAllRanges();
   view.render();
   assert.equal(previous.isConnected, false);
@@ -1701,6 +1717,120 @@ test("virtual scrolling schedules repaints through pause, append, prune, reset, 
   repaint(() => view.reset());
   assert.equal(onState.mock.callCount(), 4);
   assert.equal(view.index.length, 0);
+});
+
+test("virtual selection restores each changed native endpoint without rewriting an unchanged range", async (t) => {
+  const { manager, doc, feed } = await createOutputApp(t);
+  await feed("first endpoint\nsecond endpoint\nthird endpoint\n");
+  const view = manager.views.main;
+  const [first, second, third] = [...view.mounted.values()].map((row) => row.firstChild);
+  const selection = doc.getSelection();
+  const placeRange = selection.setBaseAndExtent.bind(selection);
+  const restore = t.mock.method(selection, "setBaseAndExtent");
+  const insert = t.mock.method(view.rows, "insertBefore");
+  let change;
+  t.mock.method(view, "applyHighlight", () => {
+    if (!change) return;
+    placeRange(...change);
+    change = null;
+  });
+  const original = [third, 5, first, 2];
+  const endpoints = () => [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+  placeRange(...original);
+  view.anchor = null;
+  view.render();
+  assert.ok(view.anchor, "selecting text preserves the current viewport as an anchor");
+  assert.deepEqual(endpoints(), original);
+  assert.equal(restore.mock.callCount(), 0);
+  assert.equal(insert.mock.callCount(), 0, "unchanged rows do not move in the DOM");
+
+  for (const moved of [[second, 5, first, 2], [third, 6, first, 2], [third, 5, second, 2], [third, 5, first, 3]]) {
+    placeRange(...original);
+    change = moved;
+    const before = restore.mock.callCount();
+    view.render();
+    assert.equal(restore.mock.callCount(), before + 1);
+    assert.equal(selection.anchorNode, third);
+    assert.equal(selection.anchorOffset, 5);
+    assert.equal(selection.focusNode, first);
+    assert.equal(selection.focusOffset, 2);
+  }
+});
+
+test("virtual selection permits a range from an output row to the document boundary", async (t) => {
+  const { manager, doc, feed } = await createOutputApp(t);
+  const view = manager.views.main;
+  Object.defineProperty(view.element, "clientHeight", { value: 80 });
+  await feed(Array.from({ length: 140 }, (_, index) => "boundary selection " + index).join("\n") + "\n");
+  view.jump(1);
+  view.render();
+  const anchor = view.mounted.get(1).firstChild;
+  const selection = doc.getSelection();
+  selection.setBaseAndExtent(anchor, 3, doc, 0);
+  assert.equal(selection.anchorNode, anchor);
+  assert.equal(selection.focusNode, doc);
+  assert.equal(view.jump(120), true);
+  assert.doesNotThrow(() => view.render());
+  assert.equal(anchor.isConnected, true);
+  assert.equal(view.mounted.has(120), true);
+  assert.equal(selection.anchorNode, anchor);
+  assert.equal(selection.anchorOffset, 3);
+  assert.equal(selection.focusNode, doc);
+  assert.equal(selection.focusOffset, 0);
+});
+
+test("virtual scrollback clears an empty help viewport and leaves an evicted anchor untouched", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  const { main, secondary } = manager.views;
+  secondary.top.style.height = "30px";
+  secondary.bottom.style.height = "52px";
+  secondary.pendingJump = true;
+  const secondaryLookup = t.mock.method(secondary.index, "offsetIndex");
+  secondary.render();
+  assert.equal(secondary.top.style.height, "0px");
+  assert.equal(secondary.bottom.style.height, "0px");
+  assert.equal(secondary.pendingJump, false);
+  assert.equal(secondary.rows.childElementCount, 0);
+  assert.equal(secondaryLookup.mock.callCount(), 0);
+
+  await feed("available row\n");
+  main.following = false;
+  main.anchor = { id: manager.history.next, offset: 0 };
+  const insert = t.mock.method(main.rows, "insertBefore");
+  const range = t.mock.method(main.index, "prefix");
+  main.render();
+  assert.equal(range.mock.callCount(), 0, "the renderer waits for a valid anchored row");
+  assert.equal(insert.mock.callCount(), 0);
+
+  main.anchor = null;
+  main.following = true;
+  main.element.scrollTop = 0.01;
+  main.render();
+  assert.equal(main.element.scrollTop, 0, "a full epsilon is corrected even for a short viewport");
+  main.following = false;
+  main.anchor = { id: main.index.at(0).id, offset: 10 };
+  main.render();
+  assert.equal(main.element.scrollTop, 0, "an anchor cannot scroll a viewport taller than its content");
+});
+
+test("virtual selection collapses media at the first pinned row beyond the render window", async (t) => {
+  const { manager, client, doc, feed } = await createOutputApp(t);
+  const view = manager.views.main;
+  client.preferences.imagePreview = true;
+  const lines = Array.from({ length: 20 }, (_, index) => "row " + (index + 1));
+  lines[5] = "https://media.example/boundary.png";
+  await feed(lines.join("\n") + "\n");
+  const row = view.mounted.get(6);
+  const link = row.querySelector("a");
+  assert.ok(row.querySelector("img"));
+  doc.getSelection().selectAllChildren(link);
+  Object.defineProperty(view.element, "clientHeight", { value: 36 });
+  view.jump(1);
+  view.render();
+  assert.equal(row.isConnected, true);
+  assert.equal(row.querySelector("img"), null);
+  assert.equal(row.querySelector("[data-output-media]").getAttribute("aria-expanded"), "false");
+  assert.equal(doc.getSelection().toString(), lines[5]);
 });
 
 test("virtual output coalesces frames and ignores a late measurement after destruction", (t) => {
