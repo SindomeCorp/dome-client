@@ -3365,6 +3365,48 @@ test("the real VMS save dialog keeps keyboard focus and uploads only on submit",
   await expect.poll(saves).toEqual([...savesThroughBlankNote, "@scratch Temporary Scratch Pad", "fixture scratch\n."]);
 });
 
+test("the VMS note prompt waits until the program has no parser errors", async ({ page }) => {
+  await page.context().route("**/editor/ide/", async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("parser", "moo");
+    url.searchParams.set("vms", "on");
+    await route.fulfill({ response: await route.fetch({ url: url.href }) });
+  });
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real&ed=ide");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  const opened = page.waitForEvent("popup");
+  await socketFeed(page, "#$# edit name: Parser and VMS fixture upload: @program #19:preview\r\nreturn 1;\r\n.\r\n");
+  const ide = await opened;
+  const editor = ide.locator(".ace_editor:visible");
+  const save = ide.getByRole("button", { name: "Save", exact: true });
+  const dialog = ide.getByRole("dialog", { name: "VMS save note prompt" });
+  const uploads = async () => (await fixtureState(page)).commands.slice(initial.commands.length);
+  const annotations = () => editor.evaluate((element) => element.env.editor.getSession().getAnnotations());
+  const setSource = (text) => editor.evaluate((element, text) => element.env.editor.setValue(text, -1), text);
+
+  await expect(editor).toBeVisible();
+  await setSource("return (1 + );");
+  await expect.poll(annotations).toContainEqual(expect.objectContaining({ type: "error", text: "Missing identifier" }));
+  const { row, column } = (await annotations()).find((annotation) => annotation.type === "error");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(ide.getByText("Unsaved", { exact: true })).toBeVisible();
+  expect(await editor.evaluate((element) => element.env.editor.getCursorPosition())).toEqual({ row, column });
+  expect(await uploads()).toEqual([]);
+
+  await setSource("return 2;");
+  await expect.poll(annotations).toEqual([]);
+  await save.click();
+  const note = dialog.getByRole("textbox", { name: "VMS note prompt input" });
+  await expect(note).toBeFocused();
+  expect(await uploads()).toEqual([]);
+  await note.fill("Fixture syntax fix");
+  await dialog.getByRole("button", { name: "Submit", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(uploads).toEqual(["@program #19:preview", "return 2;\n.", "Fixture syntax fix"]);
+});
+
 test("the VMS prompt saves its original verb after another editor tab arrives", async ({ page }) => {
   await page.context().route("**/editor/ide/", async (route) => {
     const url = new URL(route.request().url());
