@@ -3351,6 +3351,15 @@ test("the real MOO editor indents block code and leaves comment text aligned", a
   await expect(editor.locator(".ace_support.ace_function")).toHaveText("length");
   await expect(editor.locator(".ace_constant.ace_numeric")).toHaveText(["0x2AF", "1.25e-13"]);
   await expect(editor.locator(".ace_comment")).toHaveText("// syntax only");
+
+  const docComments = "/** first *//** second */";
+  await replace(docComments);
+  await expect(editor.locator(".ace_comment.ace_doc")).toHaveText([docComments]);
+
+  const trailing = "  if (x) // keep the comment\n";
+  await replace(trailing + "      endi");
+  await ide.keyboard.type("f");
+  await expect.poll(contents).toBe(trailing + "  endif");
   expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
 });
 

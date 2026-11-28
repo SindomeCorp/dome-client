@@ -672,3 +672,37 @@ test("MOO outdent ignores block words embedded in assignment strings", () => {
     assert.equal(doc.lines[2], "  " + closer, closer);
   }
 });
+
+test("MOO highlighting keeps adjacent comments and string continuations uniform", () => {
+  const tokenizer = createMode().getTokenizer();
+  for (const [line, type] of [
+    ["/* first *//* second */", "comment"],
+    ["/** first *//** second */", "comment.doc"],
+    ["/** word*word */", "comment.doc"]
+  ]) {
+    assert.deepEqual(tokenizer.getLineTokens(line, "start"), { state: "start", tokens: [{ type, value: line }] }, line);
+  }
+  let result = tokenizer.getLineTokens("value = \"continued" + "\\", "start");
+  assert.equal(result.state, "qqstring");
+  assert.deepEqual(result.tokens.filter(({ type }) => type === "string"),
+    [{ type: "string", value: "\"continued" + "\\" }]);
+  result = tokenizer.getLineTokens("last line\"; return #9;", result.state);
+  assert.equal(result.state, "start");
+  assert.deepEqual(result.tokens.filter(({ type }) => type === "string"), [{ type: "string", value: "last line\"" }]);
+  assert.deepEqual(result.tokens.filter(({ type }) => type === "keyword"), [{ type: "keyword", value: "return" }]);
+});
+
+test("MOO indentation includes openers with trailing comments and excludes a nested branch at another depth", () => {
+  const mode = createMode();
+  assert.equal(mode.getNextLineIndent("comment", "  * plain block", "  "), "  ");
+  assert.equal(mode.getNextLineIndent("doc-start", "  * documented block", "  "), "  * ");
+
+  const trailing = createDocument(["  if (x) // keep this comment", "      endif"]);
+  mode.autoOutdent("start", trailing, 1);
+  assert.equal(trailing.lines[1], "  endif");
+
+  const nested = createDocument(["  if (outer)", "    if (inner)", "    else", "    endif", "        endif"]);
+  mode.autoOutdent("start", nested, 4);
+  assert.equal(nested.lines[4], "  endif");
+  assert.equal(nested.lines[2], "    else");
+});
