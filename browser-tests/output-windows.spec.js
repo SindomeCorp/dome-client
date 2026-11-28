@@ -1751,6 +1751,50 @@ test("a cancelled log snapshot cannot download and a retry reports progress", as
   });
 });
 
+test("the real log export can be cancelled at final progress before download", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  const rows = Array.from({ length: 70 }, (_, index) => "Final progress row " + (index + 1));
+  expect((await page.request.post("/fixture/data", { data: { text: rows.join("\n") + "\n" } })).ok()).toBe(true);
+  await expect(page.locator("#lineBuffer")).toContainText("Final progress row 70");
+
+  await page.evaluate(() => {
+    const progress = document.querySelector("#output-operation-message");
+    const cancel = document.querySelector("#output-operation-cancel");
+    const create = window.URL.createObjectURL;
+    const result = window.fixtureFinalLog = { progress: null, objectUrls: 0 };
+    window.URL.createObjectURL = function (blob) {
+      result.objectUrls++;
+      return create.call(this, blob);
+    };
+    // The fixture has fewer than 256 rows. The first counted update is final.
+    const observer = new window.MutationObserver(() => {
+      if (!/\d+ \/ \d+$/.test(progress.textContent)) return;
+      observer.disconnect();
+      result.progress = progress.textContent;
+      cancel.click();
+    });
+    observer.observe(progress, { childList: true });
+  });
+
+  const save = page.getByRole("button", { name: "Save session log" });
+  await save.click();
+  await expect.poll(() => page.evaluate(() => window.fixtureFinalLog.progress)).toBe("Preparing log… 70 / 70");
+  await expect(page.locator("#output-operation")).toBeHidden();
+  expect(await page.evaluate(() => window.fixtureFinalLog.objectUrls)).toBe(0);
+  await expect(page.locator("#output-announcements")).not.toHaveText("Log saved.");
+
+  const downloading = page.waitForEvent("download");
+  await save.click();
+  let html = "";
+  for await (const chunk of await (await downloading).createReadStream()) html += chunk;
+  expect(html).toContain("Final progress row 70");
+  await expect(page.locator("#output-announcements")).toHaveText("Log saved.");
+  expect(await page.evaluate(() => window.fixtureFinalLog.objectUrls)).toBe(1);
+});
+
 test("Save Session Log uses the chosen stylesheet mode and server-specific filename", async ({ page }) => {
   const state = async () => (await page.request.get("/fixture/state")).json();
   const initial = await state();

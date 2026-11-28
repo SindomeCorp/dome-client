@@ -756,6 +756,11 @@ test("saved log document preserves grouped rows across export batches and writes
   client.preferences.sdwcNowrapBlocks = false;
   client.preferences.colorSet = "normal";
   const flat = (await exportSnapshot(snapshot, { client, inlineCss: false })).join("");
+  const flatLog = new JSDOM(flat);
+  t.after(() => flatLog.window.close());
+  const flatBuffer = flatLog.window.document.querySelector("#browser-client > #lineBuffer");
+  assert.equal(flatBuffer.querySelectorAll(":scope > div").length, 263);
+  assert.equal(flatBuffer.lastElementChild.tagName, "SCRIPT");
   assert.ok(flat.includes("class=\"courierText\""));
   assert.ok(!flat.includes("colorset-normal"));
   assert.ok(!flat.includes("class=\"sdwc-nowrap-block\""));
@@ -778,6 +783,45 @@ test("saved log document aborts after a completed batch without reporting a succ
     }
   }), { name: "AbortError" });
   assert.deepEqual(progress, [[256, 260]]);
+});
+
+test("saved log document stops reporting progress when a replacement starts at a batch boundary", async (t) => {
+  const { manager, feed, doc, win } = await createOutputApp(t);
+  await feed(Array.from({ length: 256 }, (_, index) => "batch row " + index).join("\n") + "\n");
+  // Keep this single export batch within the time budget so replacement runs
+  // between the batch notification and the final progress callback.
+  t.mock.method(performance, "now", () => 0);
+  const message = doc.querySelector("#output-operation-message");
+  const progress = [];
+  const downloaded = Promise.withResolvers();
+  const downloads = [];
+  win.DomeNative = {
+    downloadLog(_name, html) {
+      downloads.push(html);
+      downloaded.resolve();
+    }
+  };
+  let replaced = false;
+  const observer = new win.MutationObserver((records) => {
+    for (const record of records) {
+      progress.push(...Array.from(record.addedNodes, (node) => node.textContent));
+    }
+    if (!replaced && progress.includes("Preparing log… 256 / 256")) {
+      replaced = true;
+      manager.tools.saveLog();
+    }
+  });
+  observer.observe(message, { childList: true });
+  t.after(() => observer.disconnect());
+  manager.tools.saveLog();
+  await expectProbe(downloaded.promise, "the replacement did not finish saving");
+  await new Promise(setImmediate);
+  assert.deepEqual(progress, [
+    "Preparing log…", "Preparing log… 256 / 256",
+    "Preparing log…", "Preparing log… 256 / 256", "Preparing log… 256 / 256"
+  ]);
+  assert.equal(downloads.length, 1);
+  assert.match(downloads[0], /batch row 255/);
 });
 
 test("saved logs expand and release inert image, video, and YouTube previews without client code", async (t) => {
