@@ -3174,6 +3174,73 @@ test("the real IDE blocks invalid MOO source and saves corrected source after wo
     .toEqual(["@program #12:preview", corrected + "\n."]);
 });
 
+test("the real IDE replaces blocked Save markers and clears them on expiry and close", async ({ page }) => {
+  await page.context().route("**/editor/ide/", async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("parser", "moo");
+    await route.fulfill({ response: await route.fetch({ url: url.href }) });
+  });
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real&ed=ide");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  const opened = page.waitForEvent("popup");
+  await socketFeed(page, "#$# edit name: Marker fixture upload: @program #12:marker\r\nreturn 1;\r\nreturn 3 4;\r\n.\r\n");
+  const ide = await opened;
+  const editor = ide.locator(".ace_editor:visible");
+  const captureSession = () => editor.evaluate((element) => {
+    const ace = element.env.editor;
+    window.blockedSaveSession = ace.getSession();
+    return ace.getSession().getAnnotations();
+  });
+  await expect.poll(captureSession).toContainEqual({ row: 1, column: 9, text: "MOO syntax error", type: "error" });
+  await socketFeed(page, "#$# edit name: Other fixture upload: @program #12:other\r\nreturn 2;\r\n.\r\n");
+  const otherTab = ide.getByRole("tab", { name: /Other fixture/ });
+  await expect(otherTab).toHaveAttribute("aria-selected", "true");
+  const markerTab = ide.getByRole("tab", { name: /Marker fixture/ });
+  await markerTab.click();
+  await expect(markerTab).toHaveAttribute("aria-selected", "true");
+
+  const time = new Date();
+  await ide.clock.install({ time });
+  await ide.clock.pauseAt(new Date(time.getTime() + 1000));
+  const save = ide.getByRole("button", { name: "Save", exact: true });
+  const markerIds = () => ide.evaluate(() =>
+    Object.values(window.blockedSaveSession.getMarkers(true))
+      .filter(({ clazz }) => clazz === "moo-parser-blocked-save-line")
+      .map(({ id, range, type }) => ({ id, start: range.start, endRow: range.end.row, type }))
+  );
+  const flash = async () => {
+    await save.focus();
+    await save.dispatchEvent("click");
+    await ide.clock.runFor(34);
+    await expect(editor.locator(".ace_text-input")).toBeFocused();
+    await expect(editor.locator(".moo-parser-blocked-save-line")).toBeVisible();
+    const markers = await markerIds();
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({ start: { row: 1, column: 0 }, endRow: 1, type: "fullLine" });
+    expect(await editor.evaluate((element) => element.env.editor.getCursorPosition())).toEqual({ row: 1, column: 9 });
+    return markers[0].id;
+  };
+
+  const first = await flash();
+  await ide.clock.runFor(1000);
+  const second = await flash();
+  expect(second).not.toBe(first);
+  await ide.clock.runFor(400);
+  expect((await markerIds()).map(({ id }) => id)).toEqual([second]);
+  await ide.clock.runFor(1000);
+  expect(await markerIds()).toEqual([]);
+  await expect(editor.locator(".moo-parser-blocked-save-line")).toHaveCount(0);
+
+  await flash();
+  await ide.getByRole("button", { name: "Close Marker fixture" }).dispatchEvent("click");
+  await expect(markerTab).toHaveCount(0);
+  await expect(otherTab).toHaveAttribute("aria-selected", "true");
+  expect(await markerIds()).toEqual([]);
+  await ide.clock.runFor(1500);
+  expect((await fixtureState(page)).commands).toEqual(initial.commands);
+});
+
 test("the real IDE browses and edits object verbs and properties through the fixture transport", async ({ page }) => {
   await page.context().route("**/editor/ide/", async (route) => {
     const url = new URL(route.request().url());

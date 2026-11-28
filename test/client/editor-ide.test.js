@@ -394,7 +394,9 @@ test("EditorIDE blocks program save and flashes first parser error when configur
     postMessage(message) {
       this.messages.push(message);
     }
-    terminate() {}
+    terminate() {
+      this.terminated = true;
+    }
   }
   globalThis.Worker = WorkerStub;
   t.after(() => {
@@ -406,32 +408,63 @@ test("EditorIDE blocks program save and flashes first parser error when configur
   });
   const { window, emit } = await renderEditorIde(t, {
     "data-editor-parser": "moo",
-    "data-editor-parser-block-save": "true"
+    "data-editor-parser-block-save": "true",
+    "data-ide-object-browser-enabled": "false",
+    "data-ide-property-browser-enabled": "false"
   });
 
   await openTab(window, {
     editorName: "Look",
     uploadCommand: "@program #12:look",
-    buffer: "if (x)\\n  return 1;"
+    buffer: "return 1;\nreturn 3 4;"
   });
   await waitFor(() => assert.equal(workers[0]?.messages.length, 1));
   workers[0].handlers.message({
     data: {
       id: 1,
-      annotations: [{ row: 0, column: 0, text: "Missing endif", type: "error" }]
+      annotations: [{ row: 1, column: 9, text: "MOO syntax error", type: "error" }]
     }
   });
 
-  await click(window, getButtonByText(window, "Save"));
+  await openTab(window, {
+    editorName: "Other",
+    uploadCommand: "@program #12:other",
+    buffer: "return 2;"
+  });
+  await click(window, window.document.querySelector("[role='tab'][title='Look']"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const save = () => click(window, getButtonByText(window, "Save"));
+  await save();
 
   const editor = globalThis.__editorIdeAceEditors[0];
   assert.deepEqual(emit.mock.calls, []);
   assert.equal(editor.focused, true);
-  assert.deepEqual(editor.gotoLineCalls[0], { row: 1, column: 0, animate: true });
-  assert.deepEqual(editor.scrollToLineCalls[0], { row: 0, center: true, animate: true, callback: null });
+  assert.deepEqual(editor.gotoLineCalls[0], { row: 2, column: 9, animate: true });
+  assert.deepEqual(editor.scrollToLineCalls[0], { row: 1, center: true, animate: true, callback: null });
   assert.equal(editor.session.markers[0].className, "moo-parser-blocked-save-line");
   assert.equal(editor.session.markers[0].type, "fullLine");
   assert.equal(editor.session.markers[0].inFront, true);
+  assert.deepEqual(editor.session.markers[0].range.start, { row: 1, column: 0 });
+  assert.equal(editor.session.markers[0].range.end.row, 1);
+
+  t.mock.timers.tick(1000);
+  await save();
+  assert.deepEqual(editor.session.removedMarkers, [1]);
+  t.mock.timers.tick(400);
+  assert.deepEqual(editor.session.removedMarkers, [1], "the first timer must leave the replacement marker alone");
+  t.mock.timers.tick(1000);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2]);
+
+  await save();
+  await click(window, window.document.querySelector("button[aria-label='Close Look']"));
+  assert.deepEqual(getTabs(window), ["Other"]);
+  assert.equal(editor.destroyed, true);
+  assert.equal(workers[0].terminated, true);
+  assert.equal(workers[1].terminated, undefined);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2, 3]);
+  t.mock.timers.tick(1400);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2, 3]);
+  assert.deepEqual(emit.mock.calls, []);
 });
 
 test("EditorIDE applies MOO mode when configured", async (t) => {
