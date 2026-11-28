@@ -775,6 +775,7 @@ test("companion Find, filters, themes, media, pruning and clearing use the share
   const popup = await popOut(page);
   await popup.locator("#button-output-find").click();
   await expect(popup.getByRole("search", { name: "Find in output" })).toBeVisible();
+  await expect(popup.locator("label:has(#output-find-scope)")).toBeHidden();
   await expect(popup.locator("#output-find-scope")).toBeHidden();
   await expect(popup.locator("#output-find-scope")).toHaveValue("secondary");
   await popup.locator("#output-find-query").fill("main before");
@@ -1349,7 +1350,7 @@ test("panels pause independently and split settings survive a reload", async ({ 
   expect(await page.evaluate(() => window.outputTest.manager.history.length)).toBe(0);
 });
 
-test("output announcements keep lines separate across queued arrivals", async ({ page }) => {
+test("output announcements keep queued lines separate and retain only recent text", async ({ page }) => {
   await page.evaluate(() => {
     const { client } = window.outputTest;
     client.parseSocketData("first arrival\r\n");
@@ -1357,7 +1358,19 @@ test("output announcements keep lines separate across queued arrivals", async ({
   });
   const output = page.locator("#lineBuffer");
   await expect(output.getByRole("listitem")).toHaveText(["first arrival", "second arrival"]);
-  await expect.poll(() => page.locator("#output-announcements").textContent()).toBe("first arrival\nsecond arrival");
+  const announcement = () => page.locator("#output-announcements").textContent();
+  await expect.poll(announcement).toBe("first arrival\nsecond arrival");
+
+  const lines = Array.from({ length: 25 }, (_, i) => "short output line " + (i + 1));
+  const send = (rows) => page.evaluate((rows) => {
+    window.outputTest.client.parseSocketData(rows.join("\r\n") + "\r\n");
+  }, rows);
+  await send(lines);
+  await expect.poll(announcement).toBe(lines.slice(-20).join("\n"));
+
+  const longLines = ["Earlier " + "a".repeat(790), "Later " + "b".repeat(790)];
+  await send(longLines);
+  await expect.poll(announcement).toBe(longLines.join("\n").slice(-1500));
 });
 
 test("Find works with splits disabled and does not reannounce old output", async ({ page }) => {
