@@ -3427,7 +3427,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
   const before = (await fixtureState(page)).commands.length;
   const opened = page.waitForEvent("popup");
-  await socketFeed(page, "#$# edit name: hover fixture upload: @program #12:look\r\nthis:preview();\r\n$tools.label;\r\nreturn 1;\r\n.\r\n");
+  await socketFeed(page, "#$# edit name: hover fixture upload: @program #12:look\r\nthis:preview();\r\n$tools.label;\r\n#17.label;\r\n#18.missing;\r\nreturn 1;\r\n.\r\n");
   const ide = await opened;
   const editor = ide.locator(".ace_editor:visible");
   await expect(editor).toBeVisible();
@@ -3468,14 +3468,37 @@ test("the real IDE requests and caches verb and property hover previews", async 
   const propertyRequest = "#$# SDWC%%PROP-OVERLAY%%$tools%%label";
   await expect.poll(commands).toEqual([verbRequest, propertyRequest]);
   await socketFeed(page, "#$# SDWC%%PROP-OVERLAY%%" + JSON.stringify({
-    object: "$tools", property: "label", value: "Fixture property"
+    object: "$tools", property: "label", resolved_object: "#17", value: ["Fixture property", 0, null, false]
   }) + "\n");
-  await expect(overlay).toContainText("$tools.label");
-  await expect(overlay.locator("pre")).toHaveText("Fixture property");
-  await hoverCode(2, 3);
+  const rendered = () => overlay.locator("pre").textContent();
+  const expected = "Fixture property\n0\n\nfalse";
+  await expect(overlay).toContainText("#17.label");
+  await expect.poll(rendered).toBe(expected);
+  await hoverCode(4, 3);
   await expect(overlay).toHaveCount(0);
-  await hoverCode(1, 9);
-  await expect(overlay.locator("pre")).toHaveText("Fixture property");
+  await hoverCode(2, 6);
+  await expect.poll(rendered).toBe(expected);
+  expect(await commands()).toEqual([verbRequest, propertyRequest]);
+
+  await hoverCode(3, 6);
+  const missingRequest = "#$# SDWC%%PROP-OVERLAY%%#18%%missing";
+  await expect.poll(commands).toEqual([verbRequest, propertyRequest, missingRequest]);
+  await expect(overlay).toContainText("#18.missing");
+  await expect(overlay).toContainText("Loading...");
+  await hoverCode(2, 6);
+  await expect.poll(rendered).toBe(expected);
+  await ide.evaluate(() => {
+    window.addEventListener("message", ({ data }) => {
+      if (data?.type === "ide-prop-overlay" && data.propertyName === "missing") window.emptyPreviewArrived = true;
+    });
+  });
+  await socketFeed(page, "#$# SDWC%%PROP-OVERLAY%%" + JSON.stringify({ object: "#18", property: "missing" }) + "\n");
+  await expect.poll(() => ide.evaluate(() => window.emptyPreviewArrived)).toBe(true);
+  await expect(overlay).toContainText("#17.label");
+  await expect.poll(rendered).toBe(expected);
+  await hoverCode(3, 6);
+  await expect(overlay).toContainText("#18.missing");
+  await expect(overlay.locator("pre")).toBeEmpty();
   const editorText = () => editor.evaluate((element) => element.env.editor.getValue());
   await socketFeed(page, "#$# edit name: second hover fixture upload: @program #13:another\r\nreturn 2;\r\n.\r\n");
   await expect.poll(editorText).toBe("return 2;");
@@ -3492,7 +3515,7 @@ test("the real IDE requests and caches verb and property hover previews", async 
   await ide.keyboard.press("Control+BracketLeft");
   await expect.poll(editorText).toContain("this:preview();");
   await expect(overlay).toHaveCount(0);
-  expect(await commands()).toEqual([verbRequest, propertyRequest]);
+  expect(await commands()).toEqual([verbRequest, propertyRequest, missingRequest]);
 });
 
 test("the real IDE shortcut guide keeps editing shortcuts from reaching the document", async ({ page }) => {

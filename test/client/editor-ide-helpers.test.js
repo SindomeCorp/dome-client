@@ -478,6 +478,15 @@ test("editor IDE overlay payload helpers preserve display behavior", () => {
   }), "#10");
   assert.equal(formatOverlayValue({ value: ["line one", "line two"] }), "line one\nline two");
   assert.equal(formatOverlayValue({ value: 7 }), "7");
+  assert.deepEqual(getOverlayCacheKeys(" #12 ", " look ", { resolved_object: "#12" }), ["#12::look"]);
+  assert.deepEqual(getOverlayCacheKeys("#12", " ", {}), []);
+  assert.deepEqual(getOverlayCacheKeys(undefined, "look", {}), []);
+  assert.equal(getOverlayDisplayObjectId(null), "");
+  assert.equal(getOverlayDisplayObjectId({ objectId: " #12 ", payload: { resolvedObject: " " } }), "#12");
+  assert.equal(formatOverlayValue({ value: " plain text " }), " plain text ");
+  assert.equal(formatOverlayValue({ value: [0, null, false] }), "0\n\nfalse");
+  assert.equal(formatOverlayValue({ value: null }), "");
+  assert.equal(formatOverlayValue(undefined), "");
 });
 
 test("editor IDE overlay update helpers share verb and property behavior", () => {
@@ -529,6 +538,15 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
     loading: false,
     payload: { resolved_object: "#10", value: ["line one"] }
   });
+
+  for (const unmatched of [
+    { kind: "verb", objectId: "#99", itemName: "look", loading: true },
+    { kind: "prop", objectId: "#12", itemName: "look", loading: true }
+  ]) {
+    overlay = unmatched;
+    assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: verbUpdate }), true);
+    assert.equal(overlay, unmatched);
+  }
 
   overlay = { kind: "prop", objectId: "#12", itemName: "other", loading: true };
   assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: propUpdate }), true);
