@@ -241,6 +241,37 @@ test("file selection reuses compiled revisions, falls back on failure, preserves
   assert.equal(controller.active().source, "Fallback");
 });
 
+test("a changed server profile keeps the other documents and reuses its unchanged revision", async (t) => {
+  let documents = await files();
+  const { controller, window } = await app(t, async (ids) => ({
+    documents: documents.filter(({ id }) => !ids || ids.includes(id)), errors: []
+  }));
+  await controller.ready;
+  const config = referenceContextMenus();
+  config.profiles.push({ id: "local-fixture", label: "Local fixture", rules: ["object"] });
+  assert.equal(await controller.reload(JSON.stringify(config)), true);
+  const error = window.document.querySelector("#context-menu-error");
+  const revision = controller.revision;
+  await controller.setServerProfile("unknown");
+  assert.match(error.textContent, /unknown or invalid/i);
+  await controller.setServerProfile("gm");
+  assert.equal(error.textContent, "");
+  assert.equal(controller.revision, revision);
+  assert.equal(controller.active().profile.label, "GM");
+
+  documents = structuredClone(documents);
+  documents.find(({ id }) => id === "gm").config.profiles[0].label = "Updated GM";
+  await controller.setServerProfile("gm");
+  assert.equal(controller.revision, revision + 1);
+  assert.equal(controller.active().profile.label, "Updated GM");
+  assert.deepEqual([...controller.snapshot.profiles.keys()].sort(), ["gm", "local-fixture", "player", "programmer"]);
+  await controller.setServerProfile("gm");
+  assert.equal(controller.revision, revision + 1);
+  await controller.setServerProfile("programmer");
+  assert.equal(controller.active().profile.id, "programmer");
+  assert.equal(controller.revision, revision + 1);
+});
+
 test("late file results cannot restore a session or overwrite newer JSON; hyphens and underscores stay distinct", async (t) => {
   const documents = await files();
   const requests = [];

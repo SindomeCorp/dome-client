@@ -1906,6 +1906,56 @@ test("context menus: missing and invalid role files fall back and recover on Opt
   expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
 });
 
+test("context menus: refreshing a server profile preserves the local override and other roles", async ({ page }) => {
+  const gm = JSON.parse(await readFile(new URL("../data/profiles/gm.json", import.meta.url), "utf8"));
+  await page.route("**/profiles/gm.json", (route) => route.fulfill({ json: gm }));
+  const initial = await fixtureState(page);
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+
+  await page.locator("#button-client-options").click();
+  await page.locator("#client-options-tab-context").click();
+  const config = referenceContextMenus();
+  config.profiles.push({ id: "local-fixture", label: "Local fixture", rules: ["object"] });
+  await setContextSection(page, "advanced");
+  await page.locator("#context-menu-file").setInputFiles({
+    name: "local-profile.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(config))
+  });
+  const profiles = page.locator("#context-menu-profile");
+  await expect(profiles.locator("option")).toHaveCount(4);
+  const active = page.locator("#context-menu-active");
+  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"unknown\"\n");
+  await expect(page.locator("#context-menu-error")).toContainText("Unknown or invalid");
+  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"gm\"\n");
+  await expect(active).toHaveText("Active Profile: GM (selected by server)");
+  await expect(page.locator("#context-menu-error")).toBeEmpty();
+
+  await setContextSection(page, "basic");
+  await page.locator("#context-menu-override").check();
+  await profiles.selectOption("local-fixture");
+  await expect(active).toHaveText("Active Profile: Local fixture (Override)");
+  gm.profiles[0].label = "Updated GM";
+  gm.rules.find(({ id }) => id === "gm-object").actions.find(({ label }) => label === "@parents").label = "Updated parents";
+  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"gm\"\n");
+  await expect(profiles.locator("option[value=gm]")).toHaveText("Updated GM");
+  expect((await profiles.locator("option").evaluateAll((options) => options.map((option) => option.value))).sort())
+    .toEqual(["gm", "local-fixture", "player", "programmer"]);
+  await expect(active).toHaveText("Active Profile: Local fixture (Override)");
+
+  await page.locator("#context-menu-override").uncheck();
+  await expect(active).toHaveText("Active Profile: Updated GM (selected by server)");
+  await page.locator("#button-client-options-close").click();
+  await socketFeed(page, "#123\n");
+  const row = page.locator("#lineBuffer [data-output-id]").last();
+  await expect(row).toHaveText("#123");
+  await expect.poll(async () => {
+    await rightText(page, row, 1);
+    return page.getByRole("menuitem", { name: "Updated parents", exact: true }).count();
+  }).toBe(1);
+  await page.keyboard.press("Escape");
+  expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
+});
+
 test("context menus: real bundle repeats rows, switches compiled profiles, reloads rules and captures menu styling", async ({ page }) => {
   const initial = await fixtureState(page);
   await page.setViewportSize({ width: 1000, height: 620 });
