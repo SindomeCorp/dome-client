@@ -2634,6 +2634,11 @@ test("empty secondary uses its configured theme on load and shows pause state be
 test("compact toolbar keeps Log and Pause visible without horizontal scrolling and unread count precedes Split", async ({ page }, testInfo) => {
   if (testInfo.project.name !== "narrow-touch") await page.setViewportSize({ width: 600, height: 700 });
   await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, secondarySize: 70 }));
+  const help = page.locator("#output-secondary-help");
+  await expect(help).toContainText("selecting output filters");
+  await page.evaluate(() => window.outputTest.manager.updateSettings({ selected: ["team-chat"] }));
+  await expect(help).toContainText("Waiting for matching output.");
+
   const bar = page.locator(".compact-controls");
   await expect(bar).toBeVisible();
   await expect(page.locator("#button-save-mini .hidden-xs")).toBeVisible();
@@ -2654,6 +2659,31 @@ test("compact toolbar keeps Log and Pause visible without horizontal scrolling a
     return { next: element.nextElementSibling.id, left: element.getBoundingClientRect().right <= split.getBoundingClientRect().left };
   });
   expect(location).toEqual({ next: "button-output-split", left: true });
+
+  await page.getByRole("button", { name: "Pause secondary scrolling", exact: true }).click();
+  await page.evaluate(() => window.outputTest.feed("[-][Team-Chat] unread secondary\n"));
+  await expect(page.locator("[data-output-unread=secondary]")).toHaveText("1 unread");
+  await expect(page.locator("[data-output-unread][aria-live=polite]")).toHaveCount(2);
+  const repeatedAnnouncements = await page.evaluate(() => {
+    const observer = new window.MutationObserver(() => {});
+    for (const label of document.querySelectorAll("[data-output-unread][aria-live=polite]")) {
+      observer.observe(label, { childList: true, characterData: true, subtree: true });
+    }
+    try {
+      window.outputTest.manager.refreshPresentation();
+      return observer.takeRecords().map(({ target }) => target.textContent);
+    } finally {
+      observer.disconnect();
+    }
+  });
+  expect(repeatedAnnouncements).toEqual([]);
+
+  await page.evaluate(() => window.outputTest.manager.updateSettings({ secondarySize: 25 }));
+  const secondaryPause = page.getByRole("button", { name: "Resume secondary scrolling", exact: true });
+  await expect(secondaryPause).toBeVisible();
+  const pauseText = secondaryPause.getByText("RESUME SCROLL", { exact: true });
+  await expect(pauseText).toHaveCount(1);
+  await expect(pauseText).toBeHidden();
 });
 
 test("filter checkboxes use three responsive columns without overflowing their pane", async ({ page }) => {

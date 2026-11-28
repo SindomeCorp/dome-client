@@ -184,6 +184,34 @@ test("pause, unread, row navigation and keyboard resizing are independent", asyn
   assert.equal(manager.client.clientOptionsOverlay.classList.contains("hide"), false);
 });
 
+test("only main unread label width changes remeasure the toolbar", async (t) => {
+  const { manager, doc, feed } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  await feed("main\n[-][Team-Chat] secondary\n");
+  manager.views.main.setPaused(true);
+  manager.views.secondary.setPaused(true);
+  const resize = t.mock.method(manager.toolbar, "resize");
+  const main = doc.querySelector("[data-output-unread=main]");
+  const secondary = doc.querySelector("[data-output-unread=secondary]");
+
+  await feed("first unread\n");
+  assert.equal(main.textContent, "1 unread");
+  assert.equal(resize.mock.callCount(), 1);
+  await feed("more unread\n".repeat(8));
+  assert.equal(main.textContent, "9 unread");
+  assert.equal(resize.mock.callCount(), 1);
+  await feed("tenth unread\n");
+  assert.equal(main.textContent, "10 unread");
+  assert.equal(resize.mock.callCount(), 2);
+
+  await feed("[-][Team-Chat] unread secondary\n".repeat(10));
+  assert.equal(secondary.textContent, "10 unread");
+  assert.equal(resize.mock.callCount(), 2);
+  manager.views.main.setPaused(false);
+  assert.equal(main.textContent, "");
+  assert.equal(resize.mock.callCount(), 3);
+});
+
 test("custom rule UI validates, tests, edits and confirms removal", async (t) => {
   const { manager, doc, win } = await createOutputApp(t);
   doc.querySelector("[data-filter-group=custom]").click();
