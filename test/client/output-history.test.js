@@ -441,6 +441,38 @@ test("ranged snapshots start at the requested chunk and keep stable boundaries a
   assert.deepEqual([...history.snapshot(undefined, 200_000)], []);
 });
 
+test("empty output search does not inspect retained rows", async () => {
+  const snapshot = {
+    [Symbol.iterator]() {
+      assert.fail("empty Find must not walk the output snapshot");
+    }
+  };
+  const matches = await searchSnapshot(snapshot, "");
+  assert.equal(matches.length, 0);
+  assert.equal(matches.at(0), undefined);
+});
+
+test("output Find frees only retired result pages at the page boundary", () => {
+  const firstLive = 1025;
+  const history = new OutputHistory();
+  const matches = new SearchResults("needle", false, (id) => history.get(id));
+  for (let id = 1; id <= firstLive + 1; id++) matches.add(history.append(runs("a needle")).id, 1);
+  const twoPages = matches.byteLength;
+  const retiredPages = [];
+  const drop = matches.pages.delete.bind(matches.pages);
+  matches.pages.delete = (page) => {
+    assert.deepEqual(retiredPages, [], "only the first page can be retired");
+    assert.equal(page, 0, "a live page must never be removed");
+    retiredPages.push(page);
+    return drop(page);
+  };
+  matches.prune(firstLive);
+  assert.deepEqual(retiredPages, [0]);
+  assert.equal(matches.byteLength, twoPages / 2);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(matches.at(0), { id: firstLive, start: 2, length: 6 });
+});
+
 test("common-term Find stores counts per row and resolves navigation offsets on demand", async () => {
   const history = new OutputHistory();
   const text = "The street is busy. Several people see the vehicle disappear around the corner.";

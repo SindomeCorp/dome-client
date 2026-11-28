@@ -604,6 +604,22 @@ test("Find reports a snapshot failure and the next query can recover", async (t)
   await expectText(count, "1 of 1");
 });
 
+test("Find settles without resnapshotting unchanged output", async (t) => {
+  const { manager, doc, feed } = await createOutputApp(t);
+  await feed("first result\nsecond result\n");
+  const snapshot = manager.snapshot.bind(manager);
+  let snapshots = 0;
+  t.mock.method(manager, "snapshot", (...args) => {
+    if (++snapshots > 1) manager.tools.close();
+    return snapshot(...args);
+  });
+
+  doc.querySelector("#output-find-query").value = "result";
+  manager.tools.open();
+  await expectText(doc.querySelector("#output-find-count"), "1 of 2");
+  assert.equal(snapshots, 1);
+});
+
 test("an aborted Find snapshot cannot clear the newer query's searching status", { timeout: 5000 }, async (t) => {
   const { manager, doc, win, feed } = await createOutputApp(t);
   await feed("first result\nsecond result\n");
