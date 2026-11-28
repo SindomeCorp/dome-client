@@ -721,14 +721,16 @@ test("companion controls announce selection transfer, pause locally, and redock 
   const dock = page.locator("#secondaryBuffer");
   await dock.getByText("[-][Team-Chat] selection transfers", { exact: true }).evaluate((row) => {
     const selection = document.getSelection();
-    selection.setBaseAndExtent(row.firstChild, 0, row.firstChild, 5);
+    const mainText = document.querySelector("#lineBuffer .output-row").firstChild;
+    selection.setBaseAndExtent(row.firstChild, 5, mainText, 4);
   });
+  expect(await page.evaluate(() => document.getSelection().isCollapsed)).toBe(false);
   const opened = page.waitForEvent("popup");
   await page.keyboard.press("Enter");
   const popup = await opened;
   await expect(page.locator("#button-output-split")).toHaveText("REDOCK");
   await expect(page.locator("#output-announcements")).toHaveText("The text selection was cleared while transferring the output window.");
-  expect(await page.evaluate(() => document.getSelection().isCollapsed)).toBe(true);
+  expect(await page.evaluate(() => document.getSelection().rangeCount)).toBe(0);
   await expect(popup.locator("#secondaryBuffer")).toContainText("selection transfers");
   await expect(popup.locator("#output-popout-status")).toBeEmpty();
   await expect(popup.locator("#output-find-scope")).toHaveValue("secondary");
