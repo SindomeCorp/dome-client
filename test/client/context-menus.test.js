@@ -720,6 +720,33 @@ test("detaching one selected row blocks an already queued context-menu action", 
   assert.equal(writeText.mock.callCount(), 0);
 });
 
+test("detaching the matched output row rejects an already queued command", async (t) => {
+  const config = referenceContextMenus();
+  config.rules[0].actions.push({ id: "list", label: "List verb", type: "game-command", template: "@list ${object}:${verb}" });
+  const { controller, doc, window, sends } = await fixture(t, JSON.stringify(config));
+  const advance = controlOutputTimers(t);
+  const output = doc.createElement("div");
+  const row = doc.createElement("div");
+  row.tabIndex = 0;
+  row.textContent = "Retiring #123:look";
+  output.append(row);
+  doc.body.append(output);
+  controller.bindOutput(output, window);
+  await advance();
+  row.focus();
+  const menuKey = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  row.dispatchEvent(menuKey);
+  assert.equal(menuKey.defaultPrevented, true);
+  const command = [...doc.querySelectorAll("[role=menuitem]")].find((item) => item.textContent === "List verb");
+  assert.ok(command);
+
+  row.remove();
+  command.click();
+  assert.deepEqual(sends, []);
+  assert.equal(doc.querySelector("#context-menu-error").textContent, "Output changed; open the menu again.");
+  assert.equal(doc.querySelector("[role=menu]"), null);
+});
+
 test("window blur dismisses an output menu without taking focus or invoking its actions", async (t) => {
   const { controller, doc, window, scratches, sends } = await fixture(t);
   const writeText = t.mock.fn();

@@ -1623,6 +1623,58 @@ test("context menus: real player bundle imports JSON, preserves override through
   await expect.poll(async () => (await fixtureState(page)).commands.slice(initial.commands.length)).toEqual(["@show #123:look"]);
 });
 
+test("context commands reject an old menu and wait for game-ready after reconnect", async ({ page }) => {
+  await page.context().addInitScript(() => {
+    window.localStorage.setItem("dc-context-menus-preferences", JSON.stringify({ override: true, profile: "programmer" }));
+  });
+  const previous = (await fixtureState(page)).connections;
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(previous);
+  await expect(page.locator("#inputBuffer")).toBeFocused();
+  await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Programmer (Override)");
+  await socketFeed(page, "Retained object #123\r\n");
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Retained object #123" });
+  const show = page.getByRole("menuitem", { name: "@show", exact: true });
+  const open = async () => {
+    await expect.poll(async () => {
+      await row.focus();
+      await page.keyboard.press("Shift+F10");
+      return show.count();
+    }).toBe(1);
+  };
+  await open();
+  const oldButton = await show.elementHandle();
+  const { commands } = await fixtureState(page);
+  const error = page.locator("#context-menu-error");
+
+  try {
+    await page.request.post("/fixture/reconnect", { data: { holdGameReady: true } });
+    await expect.poll(async () => (await fixtureState(page)).waitingForGame).toEqual(["websocket"]);
+    await expect(show).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    expect(await oldButton.evaluate((button) => button.isConnected)).toBe(false);
+    // Reproduce an activation already queued against the original menu item.
+    await oldButton.evaluate((button) => button.click());
+    await expect(error).toHaveText("Context changed; open the menu again.");
+    expect((await fixtureState(page)).commands).toEqual(commands);
+
+    await open();
+    await show.click();
+    await expect(error).toHaveText("Connect before sending a context command.");
+    await expect(row).toBeFocused();
+    expect((await fixtureState(page)).commands).toEqual(commands);
+
+    await page.request.post("/fixture/game-ready");
+    await expect(page.locator("#inputBuffer")).toBeFocused();
+    await open();
+    await show.click();
+    await expect.poll(async () => (await fixtureState(page)).commands).toEqual([...commands, "@show #123"]);
+  } finally {
+    await oldButton.dispose();
+    await page.request.post("/fixture/game-ready");
+  }
+});
+
 test("context menus: pointer positioning, keyboard chooser and native bypass stay inside the viewport", async ({ page }) => {
   await start(page);
   await page.setViewportSize({ width: 420, height: 300 });
