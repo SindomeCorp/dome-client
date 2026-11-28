@@ -1419,6 +1419,55 @@ test("the real layout picker redocks without stealing focus and can cancel a spl
   await expect(main).toContainText(retained);
 });
 
+test("real split reprojection preserves paused main scrollback and keeps old routed rows in main", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  const feed = async (text) => {
+    const response = await page.request.post("/fixture/data", { data: { text } });
+    expect(response.ok()).toBe(true);
+  };
+  await page.locator("#button-output-split").click();
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByLabel("Grid Output", { exact: true }).check();
+  await page.locator("#button-client-options-close").click();
+
+  const main = page.locator("#lineBuffer");
+  const secondary = page.locator("#secondaryBuffer");
+  await feed(Array.from({ length: 200 }, (_, index) => "projection row " + index).join("\n")
+    + "\n#$# SDWC-START-NOWRAP\n[g] formerly routed\nformer block body\n#$# SDWC-END-NOWRAP\n");
+  await expect(main).toContainText("projection row 199");
+  await expect(secondary).toContainText("former block body");
+  await page.locator("#button-auto-scroll").click();
+  await expect(main).toHaveClass(/scroll-disabled/);
+  await main.evaluate((element) => { element.scrollTop = 850; });
+  const anchor = await main.evaluate(async (element) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const top = element.getBoundingClientRect().top;
+    const row = [...element.querySelectorAll("[data-output-id]")].find((candidate) => candidate.getBoundingClientRect().bottom > top);
+    return { id: row.dataset.outputId, offset: row.getBoundingClientRect().top - top, height: row.getBoundingClientRect().height };
+  });
+  const row = main.locator(`[data-output-id="${anchor.id}"]`);
+  // Changing pane widths remounts and remeasures rows in the virtual viewport.
+  const distanceFromAnchor = async () => Math.abs(await row.evaluate((element) =>
+    element.getBoundingClientRect().top - element.closest("#lineBuffer").getBoundingClientRect().top) - anchor.offset);
+  await page.locator("#button-output-split").click();
+  await expect(page.locator("#output-secondary-panel")).toBeHidden();
+  await expect.poll(distanceFromAnchor).toBeLessThan(anchor.height * 2);
+  await page.locator("#button-output-split").click();
+  await expect(page.locator("#output-secondary-panel")).toBeVisible();
+  await expect.poll(distanceFromAnchor).toBeLessThan(anchor.height * 2);
+  await feed("[g] newly routed\n");
+  await expect(secondary).toContainText("newly routed");
+  await expect(secondary).not.toContainText("formerly routed");
+  await expect.poll(distanceFromAnchor).toBeLessThan(anchor.height * 2);
+  await page.locator("#button-auto-scroll").click();
+  await expect(main).toContainText("formerly routed");
+  await expect(main).toContainText("former block body");
+});
+
 test("large history stays bounded and Find locates an unmounted message", async ({ page }) => {
   await page.evaluate(() => window.outputTest.feed(Array.from({ length: 20_000 }, (_, i) => "history message " + i).join("\n") + "\n"));
   expect(await page.locator("[data-output-id]").count()).toBeLessThan(400);

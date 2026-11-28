@@ -102,6 +102,113 @@ test("output commitment resumes on its next turn even without more socket traffi
   assert.deepEqual(lines(manager.views.main), rows);
 });
 
+test("output commitment completes a slice at exactly eight milliseconds without yielding", async (t) => {
+  const { manager, win } = await createOutputApp(t);
+  const timers = t.mock.method(win, "setTimeout", () => 1);
+  const clock = t.mock.method(win.performance, "now", () => 108);
+  clock.mock.mockImplementationOnce(() => 100);
+  const rows = Array.from({ length: 65 }, (_, index) => "boundary row " + index);
+  manager.appendRuns([{ text: rows.join("\n") + "\n", classes: [], inlineStyles: [] }], { local: true });
+  assert.equal(timers.mock.callCount(), 1, "only indexing needs a new turn");
+  timers.mock.calls[0].arguments[0]();
+  assert.deepEqual(lines(manager.views.main), rows);
+});
+
+test("projection clear drops pending screen reader announcements", async (t) => {
+  const { doc, manager, win } = await createOutputApp(t);
+  const timers = t.mock.method(win, "setTimeout", () => 1);
+  manager.appendRuns([{ text: "discard this announcement\n", classes: [], inlineStyles: [] }], { local: true });
+  assert.equal(timers.mock.callCount(), 1);
+  manager.clear();
+  timers.mock.calls[0].arguments[0]();
+  assert.equal(doc.querySelector("#output-announcements").textContent, "");
+  assert.deepEqual(lines(manager.views.main), []);
+});
+
+test("projection snapshots wait for the pending block decision within their captured bounds", { timeout: 5000 }, async (t) => {
+  const { manager, client } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["grid-output"] });
+  const reply = Promise.withResolvers();
+  const match = t.mock.method(manager.runner, "match", (batch) =>
+    batch[0] === "[g] header" ? reply.promise : Promise.resolve(batch.map(() => false)));
+
+  client.parseSocketData("first\n" + start + "[g] header\ncontinuation\n" + end + "last\n");
+  await manager.inputQueue.idle();
+  const { id: first } = manager.history.get(manager.history.first + 1);
+  const { id: last } = manager.history.get(first + 1);
+  let completed = false;
+  const snapshot = manager.snapshot(undefined, first, last).then((value) => { completed = true; return value; });
+  await manager.inputQueue.idle();
+  await new Promise(setImmediate);
+  assert.ok(match.mock.calls.some(({ arguments: [batch] }) => batch[0] === "[g] header"));
+  assert.equal(manager.routing.size, 1);
+  assert.equal(completed, false, "the snapshot must wait for the block's destination");
+
+  reply.resolve([true]);
+  const retained = [...await snapshot];
+  assert.deepEqual(retained.map(recordText), ["[g] header", "continuation"]);
+  assert.deepEqual(retained.map((row) => manager.panelFor(row)), ["secondary", "secondary"]);
+  await manager.idle();
+  assert.deepEqual(lines(manager.views.main), ["first", "last"]);
+  assert.deepEqual(lines(manager.views.secondary), ["[g] header", "continuation"]);
+  assert.equal(manager.pending.size, 0);
+  assert.equal(manager.routing.size, 0);
+});
+
+test("projection pruning cancels discarded work and retains the last row of a partially pruned batch", { timeout: 5000 }, async (t) => {
+  const { manager, client } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["grid-output"] });
+  const jobs = [];
+  t.mock.method(manager.runner, "match", (batch, _rules, { signal }) => {
+    const reply = Promise.withResolvers();
+    signal.addEventListener("abort", () => reply.resolve(batch.map(() => false)), { once: true });
+    jobs.push({ batch, signal, resolve: reply.resolve });
+    return reply.promise;
+  });
+  for (const text of ["[g] discarded batch\n", "discarded earlier row\n[g] retained last row\n"]) {
+    manager.appendRuns([{ text, classes: [], inlineStyles: [] }]);
+  }
+  assert.deepEqual(jobs.map(({ batch }) => batch), [["[g] discarded batch"], ["discarded earlier row", "[g] retained last row"]]);
+  client.preferences.performanceBuffer = 1;
+  manager.prune();
+  assert.equal(jobs[0].signal.aborted, true);
+  assert.equal(jobs[1].signal.aborted, false, "the row exactly at the retention boundary still needs its decision");
+  assert.equal(manager.routing.size, 1);
+
+  jobs[1].resolve([false, true]);
+  await manager.idle();
+  assert.deepEqual(lines(manager.views.main), []);
+  assert.deepEqual(lines(manager.views.secondary), ["[g] retained last row"]);
+  assert.equal(manager.pending.size, 0);
+  assert.equal(manager.routing.size, 0);
+});
+
+test("projection after a split closes preserves only anchors that still belong to their pane", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  manager.updateSettings({ open: true, selected: ["grid-output"] });
+  await feed("first\nmain anchor\n" + start + "[g] secondary anchor\nblock tail\n" + end);
+  const { main, secondary } = manager.views;
+  assert.deepEqual(lines(main), ["first", "main anchor"]);
+  assert.deepEqual(lines(secondary), ["[g] secondary anchor", "block tail"]);
+  const anchor = { id: main.index.at(1).id, offset: 3 };
+  main.anchor = anchor;
+  main.following = false;
+  secondary.setPaused(true);
+  secondary.anchor = { id: secondary.index.at(0).id, offset: 2 };
+
+  manager.updateSettings({ open: false });
+  assert.deepEqual(main.anchor, anchor);
+  assert.equal(main.following, false);
+  assert.equal(main.pendingJump, true);
+  assert.equal(secondary.anchor, null);
+  assert.equal(secondary.pendingJump, false);
+  await manager.idle();
+  assert.deepEqual(lines(main), ["first", "main anchor", "[g] secondary anchor", "block tail"]);
+  assert.deepEqual(lines(secondary), []);
+  assert.equal(main.unread, 0);
+  assert.equal(secondary.unread, 0);
+});
+
 test("grid blocks route using the first nonblank ANSI-stripped line and stream before END", async (t) => {
   const { manager, client, feed } = await createOutputApp(t);
   client.preferences.sdwcNowrapBlocks = true;
