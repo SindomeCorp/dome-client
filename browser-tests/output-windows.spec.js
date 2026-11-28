@@ -2683,6 +2683,37 @@ test("Player, GM, Coder, and Custom filter views retain selections across groups
   expect(pageErrors).toEqual([]);
 });
 
+test("real Options keyboard navigation retains checkbox focus and announces the active filter group", async ({ page }) => {
+  await page.goto("/?entry=real&presets=default");
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  const player = page.getByRole("tab", { name: /^Player Filters/ });
+  const gm = page.getByRole("tab", { name: /^GM Filters/ });
+  const custom = page.getByRole("tab", { name: /^Custom Filters/ });
+  const channels = page.getByRole("checkbox", { name: "Channels", exact: true });
+  const presetsPanel = page.locator("#output-presets");
+  await expect(presetsPanel).toHaveAccessibleName("Player Filters [0/1]");
+  await channels.press("Space");
+  await expect(channels).toBeChecked();
+  await expect(channels).toBeFocused();
+  await expect(player).toHaveText("Player Filters [1/1]");
+  await channels.press("Space");
+  await expect(channels).not.toBeChecked();
+  await expect(channels).toBeFocused();
+  await player.press("ArrowRight");
+  await expect(gm).toBeFocused();
+  await expect(gm).toHaveAttribute("aria-selected", "true");
+  await expect(presetsPanel).toHaveAccessibleName("GM Filters [0/0]");
+  await expect(presetsPanel.getByRole("checkbox")).toHaveCount(0);
+  await gm.press("End");
+  await expect(custom).toBeFocused();
+  await expect(presetsPanel).toBeHidden();
+  await expect(page.getByRole("tabpanel", { name: "Custom Filters [0/0]" })).toBeVisible();
+  await custom.press("ArrowRight");
+  await expect(player).toBeFocused();
+  await expect(presetsPanel).toHaveAccessibleName("Player Filters [0/1]");
+});
+
 async function observeWindowFocusRequests(page) {
   // Browser window managers can ignore a request to raise a window.
   await page.evaluate(() => {

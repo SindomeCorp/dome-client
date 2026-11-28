@@ -962,6 +962,87 @@ test("SIC routes both ANSI-formatted prefixes and leaves quoted or lowercase pre
   assert.deepEqual(Array.from({ length: manager.views.main.index.length }, (_, i) => recordText(manager.views.main.index.at(i))), ["before |W| stays main", "|w| stays main"]);
 });
 
+test("output filter tabs announce their labels and consume only navigation keys", async (t) => {
+  const presets = [
+    { id: "ungrouped", name: "Ungrouped", pattern: "^one" },
+    { id: "admin", name: "Admin preset", pattern: "^two", group: "admin" },
+    { id: "gm", name: "GM preset", pattern: "^three", group: "gm" }
+  ];
+  const stored = { ...outputWindowDefaults(), selected: ["ungrouped", "admin"] };
+  const { doc, win } = await createOutputApp(t, { config: { presets }, stored });
+  const tabs = [...doc.querySelectorAll("[data-filter-group]")];
+  assert.deepEqual(tabs.map((tab) => tab.textContent),
+    ["Player Filters [1/1]", "GM Filters [1/2]", "Coder Filters [0/0]", "Custom Filters [0/0]"]);
+  const presetsPanel = doc.querySelector("#output-presets");
+  const customPanel = doc.querySelector("#output-custom-panel");
+  const verify = (active) => {
+    for (const tab of tabs) {
+      assert.equal(tab.classList.contains("btn-primary"), tab === active);
+      assert.equal(tab.getAttribute("aria-selected"), String(tab === active));
+      assert.equal(tab.tabIndex, tab === active ? 0 : -1);
+      assert.equal(tab.id, "output-filter-tab-" + tab.dataset.filterGroup);
+    }
+    assert.equal(presetsPanel.hidden || presetsPanel.classList.contains("hide"), active === tabs[3]);
+    assert.equal(customPanel.hidden || customPanel.classList.contains("hide"), active !== tabs[3]);
+    assert.equal(presetsPanel.getAttribute("aria-labelledby"), active.id);
+    assert.equal(customPanel.getAttribute("aria-labelledby"), tabs[3].id);
+  };
+  const key = (from, name) => {
+    const event = new win.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    from.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  tabs[0].focus();
+  assert.equal(key(tabs[0], "ArrowDown"), false);
+  verify(tabs[0]);
+  for (const [from, name, next] of [
+    [0, "ArrowRight", 1], [1, "ArrowRight", 2], [2, "ArrowLeft", 1],
+    [1, "Home", 0], [0, "ArrowLeft", 3], [3, "ArrowRight", 0], [0, "End", 3]
+  ]) {
+    assert.equal(key(tabs[from], name), true, name);
+    verify(tabs[next]);
+    assert.equal(doc.activeElement, tabs[next]);
+  }
+});
+
+test("output filter focus follows the exact checkbox through repeated refreshes", async (t) => {
+  const { doc, manager } = await createOutputApp(t);
+  const checkbox = () => doc.querySelector("[data-output-rule-id=sic]");
+  const before = checkbox();
+  before.focus();
+  before.click();
+  assert.notEqual(checkbox(), before);
+  assert.equal(doc.activeElement, checkbox());
+  assert.equal(checkbox().checked, true);
+  checkbox().click();
+  assert.equal(checkbox().checked, false);
+  assert.equal(doc.activeElement, checkbox());
+  assert.equal(manager.settings.selected.includes("sic"), false);
+
+  const layout = doc.querySelector("#output-layout");
+  layout.focus();
+  manager.updateSettings({ position: "left" });
+  assert.equal(doc.activeElement, layout);
+});
+
+test("disabled custom filters remain visible and read-only without clearing saved rules", async (t) => {
+  const custom = { id: "custom-one", name: "Saved match", pattern: "^saved" };
+  const stored = { ...outputWindowDefaults(), open: true, selected: [custom.id], custom: [custom] };
+  const { doc, manager, feed } = await createOutputApp(t, { config: { customRegexEnabled: false }, stored });
+  doc.querySelector("[data-filter-group=custom]").click();
+  const checkbox = doc.querySelector("[data-output-rule-id=custom-one]");
+  assert.equal(checkbox.checked, true);
+  assert.equal(checkbox.disabled, true);
+  assert.equal(checkbox.closest(".output-rule").textContent, "Saved match (custom filters disabled by this game)");
+  assert.equal(checkbox.closest("label").title, "^saved");
+  assert.equal(doc.querySelector("#output-custom-rules button"), null);
+  assert.equal(doc.querySelector("#output-rule-form").classList.contains("hide"), true);
+  assert.deepEqual(manager.settings.selected, [custom.id]);
+  await feed("saved output\n");
+  assert.equal(manager.views.main.index.length, 1);
+  assert.equal(manager.views.secondary.index.length, 0);
+});
+
 test("filter groups sort by name without changing saved selections or custom rule order", async (t) => {
   const custom = [
     { id: "custom-zulu", name: "Zulu", pattern: "^zulu" },
