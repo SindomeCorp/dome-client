@@ -48,6 +48,7 @@ All notable changes to this project will be documented in this file.
 - Disable command hints only when the URL sets `ac` to `no`.
 - Close selected-output context menus when part of their selection is removed from scrollback.
 - Preserve output context-menu underlines when closing Find or moving to another match.
+- Keep errors from a discarded output selection from appearing after selecting different text.
 
 ## 2026-11-27
 

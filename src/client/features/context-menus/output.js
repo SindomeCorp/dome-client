@@ -204,7 +204,9 @@ export function bindContextOutput({ controller, client, element, win }) {
       if (snapshot.first > start.id || snapshot.last < end.id) throw new Error("Selected history was removed. Select the text again.");
       const text = await copyOutputSelection(snapshot, selected.descriptor, { signal, scope: (record) => manager.panelFor(record, routing) === panel });
       if (!signal.aborted && selectionCache === state) state.text = text;
-    }).catch((error) => { if (error.name !== "AbortError" && !disposed) controller.report(error.message); });
+    }).catch((error) => {
+      if (!signal.aborted && !disposed && error.name !== "AbortError") controller.report(error.message);
+    });
   }
   function show(items, context, position, groups) {
     close();

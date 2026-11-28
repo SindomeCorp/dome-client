@@ -1142,58 +1142,64 @@ test("selection context menus include each edge and keep adjacent points native"
   await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("selected words");
 });
 
-test("selection menus wait for the current snapshot when a range changes", async ({ page }) => {
-  await start(page);
-  await feed(page, "older selection\nnewer selection\n");
-  const rows = page.locator("#lineBuffer [data-output-id]");
-  const row = rows.last();
-  await row.focus();
-  await page.evaluate(() => {
-    const { manager } = window.outputTest;
-    const snapshot = manager.snapshot.bind(manager);
-    window.heldSelectionReads = [];
-    manager.snapshot = (signal, first, last) => {
-      const result = snapshot(undefined, first, last);
-      const held = Promise.withResolvers();
-      window.heldSelectionReads.push({ signal, release: () => held.resolve(result) });
-      return held.promise;
-    };
-  });
-  await rows.first().evaluate((element) => {
-    const text = element.firstChild;
-    document.getSelection().setBaseAndExtent(text, 0, text, text.length);
-    document.dispatchEvent(new Event("selectionchange"));
-  });
-  await expect.poll(() => page.evaluate(() => window.heldSelectionReads.length)).toBe(1);
+for (const mode of ["complete old snapshot", "pruned old snapshot"]) {
+  test("selection menus wait for the current snapshot when a range changes (" + mode + ")", async ({ page }) => {
+    await start(page);
+    await feed(page, "older selection\nnewer selection\n");
+    const rows = page.locator("#lineBuffer [data-output-id]");
+    const row = rows.last();
+    await row.focus();
+    await page.evaluate(() => {
+      const { manager } = window.outputTest;
+      const snapshot = manager.snapshot.bind(manager);
+      window.heldSelectionReads = [];
+      manager.snapshot = (signal, first, last) => {
+        const result = snapshot(undefined, first, last);
+        const held = Promise.withResolvers();
+        window.heldSelectionReads.push({
+          signal,
+          release: (missingStart = false) => held.resolve(missingStart ? snapshot(undefined, last + 1, last + 1) : result)
+        });
+        return held.promise;
+      };
+    });
+    await rows.first().evaluate((element) => {
+      const text = element.firstChild;
+      document.getSelection().setBaseAndExtent(text, 0, text, text.length);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await expect.poll(() => page.evaluate(() => window.heldSelectionReads.length)).toBe(1);
 
-  const beforeSelectionEvent = await row.evaluate((element) => {
-    const text = element.firstChild;
-    document.getSelection().setBaseAndExtent(text, 0, text, text.length);
-    const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
-    return {
-      native: element.dispatchEvent(event),
-      reads: window.heldSelectionReads.length,
-      previousAborted: window.heldSelectionReads[0].signal.aborted
-    };
-  });
-  expect(beforeSelectionEvent).toEqual({ native: true, reads: 2, previousAborted: true });
-  const openedWhilePending = await row.evaluate(async (element) => {
-    window.heldSelectionReads[0].release();
-    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
-    const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
-    return !element.dispatchEvent(event);
-  });
-  expect(openedWhilePending).toBe(false);
-  await expect(page.getByRole("menu")).toHaveCount(0);
+    const beforeSelectionEvent = await row.evaluate((element) => {
+      const text = element.firstChild;
+      document.getSelection().setBaseAndExtent(text, 0, text, text.length);
+      const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+      return {
+        native: element.dispatchEvent(event),
+        reads: window.heldSelectionReads.length,
+        previousAborted: window.heldSelectionReads[0].signal.aborted
+      };
+    });
+    expect(beforeSelectionEvent).toEqual({ native: true, reads: 2, previousAborted: true });
+    const openedWhilePending = await row.evaluate(async (element, missingStart) => {
+      window.heldSelectionReads[0].release(missingStart);
+      await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+      return !element.dispatchEvent(event);
+    }, mode === "pruned old snapshot");
+    expect(openedWhilePending).toBe(false);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.locator("#context-menu-error")).toBeEmpty();
 
-  await page.evaluate(() => window.heldSelectionReads[1].release());
-  await expect.poll(() => row.evaluate((element) => {
-    const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
-    return !element.dispatchEvent(event);
-  })).toBe(true);
-  await page.getByRole("menuitem", { name: "Copy selected text" }).click();
-  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("newer selection");
-});
+    await page.evaluate(() => window.heldSelectionReads[1].release());
+    await expect.poll(() => row.evaluate((element) => {
+      const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+      return !element.dispatchEvent(event);
+    })).toBe(true);
+    await page.getByRole("menuitem", { name: "Copy selected text" }).click();
+    await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("newer selection");
+  });
+}
 
 test("context-menu Copy follows visible selection offsets after plain and ANSI-split host tags", async ({ page }) => {
   await page.context().addInitScript(() => {

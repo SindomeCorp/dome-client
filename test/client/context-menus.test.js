@@ -714,6 +714,47 @@ test("selected output uses Copy and Scratchpad rather than token command templat
   assert.equal(doc.querySelector("[role=menu]"), null);
 });
 
+test("an obsolete selection snapshot cannot announce a pruning error after the range changes", async (t) => {
+  const { createOutputApp } = await import("../../test-support/output-app.js");
+  const { client, doc, win, manager, feed } = await createOutputApp(t);
+  const copy = t.mock.fn();
+  Object.defineProperty(win.navigator, "clipboard", { value: { writeText: copy } });
+  const controller = setupContextMenus({ client, doc, win, matcherFactory: localMatcher });
+  t.after(() => controller.destroy());
+  await controller.ready;
+  await feed("old selection\nnew selection\n");
+
+  const [oldRow, newRow] = doc.querySelectorAll("#lineBuffer [data-output-id]");
+  const oldId = Number(oldRow.dataset.outputId);
+  const newId = Number(newRow.dataset.outputId);
+  const delayed = Promise.withResolvers();
+  const snapshot = manager.snapshot.bind(manager);
+  const request = t.mock.method(manager, "snapshot", (signal, first, last) =>
+    first === oldId ? delayed.promise : snapshot(signal, first, last));
+  const select = (row) => {
+    doc.getSelection().selectAllChildren(row);
+    doc.dispatchEvent(new win.Event("selectionchange"));
+  };
+
+  select(oldRow);
+  assert.equal(request.mock.callCount(), 1);
+  // Deliver a snapshot missing the old selection's boundary as its request is replaced.
+  delayed.resolve(manager.history.snapshot(newId, newId));
+  select(newRow);
+  assert.equal(request.mock.callCount(), 2);
+  assert.equal(request.mock.calls[0].arguments[0].aborted, true);
+  await manager.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector("#context-menu-error").textContent, "");
+  assert.equal(copy.mock.callCount(), 0);
+
+  const menuKey = new win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  newRow.dispatchEvent(menuKey);
+  assert.equal(menuKey.defaultPrevented, true);
+  doc.querySelector("[role=menuitem]").click();
+  assert.deepEqual(copy.mock.calls.map(({ arguments: args }) => args), [["new selection"]]);
+});
+
 test("queued output pruning rejects a selection snapshot instead of copying incomplete history", async (t) => {
   const { createOutputApp } = await import("../../test-support/output-app.js");
   const { client, doc, win, manager, feed } = await createOutputApp(t);
