@@ -560,3 +560,115 @@ test("MOO outdent ignores multiline literals with cold, partial and warm token c
     }
   }
 });
+
+test("MOO highlighting recognizes built-ins across numeric, text, object, and server APIs", () => {
+  const mode = createMode();
+  const nameGroups = [
+    ["is_member", "disassemble"], ["seconds_left", "ticks_left"], ["task_stack", "function_info"],
+    ["length", "setadd"], ["reverse", "slice"], ["strcmp", "remove_ansi"], ["mapvalues", "maphaskey"],
+    ["time", "sqrt"], ["ceil", "floor"], ["relative_heading", "typeof"], ["ancestors", "descendants"],
+    ["isa", "occupants"], ["owned_objects", "properties"], ["is_clear_property", "server_version"],
+    ["memory_usage", "db_disk_size"], ["connected_players", "idle_seconds"], ["connection_name", "notify"],
+    ["connection_info", "listeners"], ["task_id", "queued_tasks"], ["task_local", "verbs"],
+    ["verb_info", "verb_args"], ["respond_to", "parse_json"], ["encode_base64", "decode_base64"],
+    ["file_name", "file_readlines"], ["file_tell", "file_eof"], ["file_list", "file_size"],
+    ["file_mode", "file_stat"], ["string_hash", "binary_hash"], ["pcre_match", "pcre_cache_stats"],
+    ["waif_stats", "spellcheck"], ["url_decode", "sql_info"]
+  ];
+  for (const name of nameGroups.flat()) {
+    const tokens = mode.getTokenizer().getLineTokens(name + "(value)", "start").tokens;
+    assert.deepEqual(tokens[0], { type: "support.function", value: name }, name);
+  }
+  for (const [word, type] of [["E_NONE", "constant.language.error"], ["E_INTRPT", "constant.language.error"],
+    ["E_QUOTA", "constant.language.error"], ["dobjstr", "variable.language"], ["ANY", "constant.language"]]) {
+    assert.deepEqual(tokenTypesFor(mode, word), [type], word);
+  }
+  assert.deepEqual(tokenTypesFor(mode, "sort_by"), ["identifier"]);
+});
+
+test("MOO highlighting keeps complete numeric tokens, whitespace and escape boundaries", () => {
+  const tokenizer = createMode().getTokenizer();
+  const tokensFor = (text) => tokenizer.getLineTokens(text, "start").tokens;
+  for (const number of ["0x2a", "0XFE1", "42", "-12", "+17.006", "3.14159", "1e12", "1e+12", "1.5E-23"]) {
+    assert.deepEqual(tokensFor(number), [{ type: "constant.numeric", value: number }], number);
+  }
+  const expression = "202 + 0x1a - value";
+  assert.deepEqual(tokensFor(expression).filter(({ type }) => type === "constant.numeric").map(({ value }) => value), ["202", "0x1a"]);
+  assert.deepEqual(tokensFor("1..4").map(({ value }) => value), ["1", "..", "4"]);
+  assert.deepEqual(tokensFor("$project.title").filter(({ value }) => value === "$project"),
+    [{ type: "entity.other.object.receiver.moo", value: "$project" }]);
+  assert.deepEqual(tokensFor("project.title").filter(({ value }) => value === "project"),
+    [{ type: "entity.other.object.receiver.moo", value: "project" }]);
+  assert.deepEqual(tokensFor("  \t "), [{ type: "text", value: "  \t " }]);
+  const line = String.raw`value = "\x2a \u0041 \123 \360 \371 \77 \q";`;
+  assert.deepEqual(tokensFor(line).filter(({ type }) => type === "constant.language.escape").map(({ value }) => value),
+    ["\\x2a", "\\u0041", "\\123", "\\360", "\\371", "\\77", "\\q"]);
+  assert.deepEqual(tokensFor("value = \"quoted\";").slice(-2), [
+    { type: "string", value: "\"quoted\"" }, { type: "punctuation.operator", value: ";" }
+  ]);
+  const continued = tokenizer.getLineTokens("value = \"" + "\\", "start");
+  assert.equal(continued.state, "qqstring");
+  assert.equal(continued.tokens.at(-1).type, "string");
+  const closed = tokenizer.getLineTokens("continued\"; #2", continued.state);
+  assert.equal(closed.state, "start");
+  assert.deepEqual(closed.tokens[0], { type: "string", value: "continued\"" });
+  assert.deepEqual(closed.tokens.at(-1), { type: "constant.language.object", value: "#2" });
+});
+
+test("MOO highlighting switches between comment and code without treating inline literals as comments", () => {
+  const tokenizer = createMode().getTokenizer();
+  const at = (text, state = "start") => tokenizer.getLineTokens(text, state);
+  for (const line of ["\"whole-line comment\";", "#! local header", "#!", "//", "// several words"]) {
+    assert.deepEqual(at(line), { state: "start", tokens: [{ type: "comment", value: line }] }, line);
+  }
+  for (const line of ["value = \"quoted\";", "\"quoted\"; return 2;", "value #! example"]) {
+    assert.ok(at(line).tokens.every(({ type }) => type !== "comment"), line);
+  }
+  assert.deepEqual(at("value // two words").tokens.at(-1), { type: "comment", value: "// two words" });
+  const open = at("value /* contains :markers");
+  assert.equal(open.state, "comment");
+  assert.deepEqual(open.tokens.at(-1), { type: "comment", value: "/* contains :markers" });
+  assert.deepEqual(at("if ignored", open.state), {
+    state: "comment", tokens: [{ type: "comment", value: "if ignored" }]
+  });
+  assert.deepEqual(at("done */ player", open.state), {
+    state: "start",
+    tokens: [{ type: "comment", value: "done */" }, { type: "text", value: " " }, { type: "variable.language", value: "player" }]
+  });
+  assert.deepEqual(at("/** TODO @tag_more */ return 1;").tokens.slice(0, 3), [
+    { type: "comment.doc", value: "/** TODO " }, { type: "comment.doc.tag", value: "@tag_more" },
+    { type: "comment.doc", value: " */" }
+  ]);
+});
+
+test("MOO indentation distinguishes inline comment markers, doc columns, and unmatched closers", () => {
+  const mode = createMode();
+  const mixed = createDocument(["unchanged", "  x = 1; // tail", "  // selected", "unchanged"]);
+  mode.toggleCommentLines("start", mixed, 1, 2);
+  assert.deepEqual(mixed.lines, ["unchanged", "//  x = 1; // tail", "//  // selected", "unchanged"]);
+  mode.toggleCommentLines("start", mixed, 1, 2);
+  assert.deepEqual(mixed.lines, ["unchanged", "  x = 1; // tail", "  // selected", "unchanged"]);
+  const lastUncommented = createDocument(["// first", "second"]);
+  mode.toggleCommentLines("start", lastUncommented, 0, 1);
+  assert.deepEqual(lastUncommented.lines, ["//// first", "//second"]);
+  assert.equal(mode.getNextLineIndent("doc-start", "   * continuation", "\t"), "   * ");
+  assert.equal(mode.getNextLineIndent("doc-start", "  /** header", "\t"), "   * ");
+  assert.equal(mode.getNextLineIndent("doc-start", "  text with * later", "\t"), "  ");
+  assert.equal(mode.getNextLineIndent("comment", "  ordinary comment", "\t"), "  ");
+  const doc = createDocument(["  value = 1;", "    endfork"]);
+  mode.autoOutdent("start", doc, 1);
+  assert.equal(doc.lines[1], "endfork");
+});
+
+test("MOO outdent ignores block words embedded in assignment strings", () => {
+  const mode = createMode();
+  for (const [opener, closer] of [
+    ["if (x)", "endif"], ["if (x)", "elseif"], ["if (x)", "else"],
+    ["for value in (items)", "endfor"], ["while (x)", "endwhile"], ["try", "endtry"],
+    ["try", "except"], ["try", "finally"], ["fork (1)", "endfork"]
+  ]) {
+    const doc = createDocument(["  " + opener, "    ignored = " + JSON.stringify(opener + " endfor") + ";", "      " + closer]);
+    mode.autoOutdent("start", doc, 2);
+    assert.equal(doc.lines[2], "  " + closer, closer);
+  }
+});
