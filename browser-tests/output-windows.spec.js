@@ -695,6 +695,60 @@ test("detached Pause toggles only secondary scrolling and honors prevented short
   await expect.poll(paused).toEqual([false, false]);
 });
 
+test("companion controls announce selection transfer, pause locally, and redock from Options", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { manager, feed } = window.outputTest;
+    manager.updateSettings({ open: true, selected: ["team-chat"] });
+    await feed("main stays here\n[-][Team-Chat] selection transfers\n");
+  });
+  const launch = page.locator("#button-output-popout");
+  await launch.focus();
+  const dock = page.locator("#secondaryBuffer");
+  await dock.getByText("[-][Team-Chat] selection transfers", { exact: true }).evaluate((row) => {
+    const selection = document.getSelection();
+    selection.setBaseAndExtent(row.firstChild, 0, row.firstChild, 5);
+  });
+  const opened = page.waitForEvent("popup");
+  await page.keyboard.press("Enter");
+  const popup = await opened;
+  await expect(page.locator("#button-output-split")).toHaveText("REDOCK");
+  await expect(page.locator("#output-announcements")).toHaveText("The text selection was cleared while transferring the output window.");
+  expect(await page.evaluate(() => document.getSelection().isCollapsed)).toBe(true);
+  await expect(popup.locator("#secondaryBuffer")).toContainText("selection transfers");
+  await expect(popup.locator("#output-popout-status")).toBeEmpty();
+  await expect(popup.locator("#output-find-scope")).toHaveValue("secondary");
+  await expect(popup.locator("#output-find-scope")).toBeHidden();
+
+  await popup.getByRole("button", { name: "Pause secondary scrolling" }).click();
+  await expect(popup.getByRole("button", { name: "Resume secondary scrolling" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause main scrolling" })).toBeVisible();
+  await popup.getByRole("button", { name: "Resume secondary scrolling" }).click();
+  await expect(popup.getByRole("button", { name: "Pause secondary scrolling" })).toBeVisible();
+
+  const workspace = popup.locator("#output-workspace");
+  const headerHeight = () => workspace.evaluate((element) =>
+    parseFloat(element.style.getPropertyValue("--secondary-header-height")));
+  await expect.poll(headerHeight).toBeGreaterThanOrEqual(32);
+  const height = await popup.locator(".output-panel-header").evaluate((header) => {
+    header.style.minHeight = "96px";
+    return header.getBoundingClientRect().height;
+  });
+  expect(height).toBeGreaterThan(80);
+  await expect.poll(headerHeight).toBe(height);
+  await expect(popup.locator("#secondaryBuffer")).toHaveCSS("padding-top", `${height + 10}px`);
+
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await expect(page.locator("#output-placement-status")).toHaveText("Secondary output is popped out.");
+  await page.locator("#output-options-redock").click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await expect(page.locator("#output-placement-status")).toBeEmpty();
+  await expect(page.locator("#output-options-redock")).toBeHidden();
+  await page.locator("#button-client-options-close").click();
+  await expect(dock).toContainText("selection transfers");
+  await expect(page.locator("#lineBuffer")).toContainText("main stays here");
+});
+
 test("companion Find, filters, themes, media, pruning and clearing use the shared session", async ({ page }) => {
   await page.route("https://media.example/popout.png", (route) => route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>" }));
   await page.evaluate(async () => {

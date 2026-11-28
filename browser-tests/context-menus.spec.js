@@ -3585,14 +3585,22 @@ test("real Connect keeps focus on the password field after dismissing the charac
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(picker.getByText("alpha", { exact: true }).last()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Escape");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(picker.locator(".dropdown-menu")).toBeHidden();
   await expect(toggle).toBeFocused();
 
   await toggle.click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(picker.locator(".dropdown-menu")).toBeHidden();
+  await toggle.click();
   await password.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(password).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(password).toBeFocused();
   await page.keyboard.press("End");
   await page.keyboard.type("!");
