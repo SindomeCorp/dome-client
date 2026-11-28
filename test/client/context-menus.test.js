@@ -167,11 +167,14 @@ test("automatic fallback prefers Player, ignores legacy fallback settings, then 
   doc.body.append(output);
   controller.bindOutput(output, window);
   doc.getSelection().selectAllChildren(row);
+  const errors = [];
+  window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
   for (const event of [new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }), new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true })]) {
     row.dispatchEvent(event);
     assert.equal(event.defaultPrevented, false);
   }
   assert.equal(doc.querySelector("[role=menu]"), null);
+  assert.deepEqual(errors, [], "output events remain safe while no profile is available");
   assert.equal(await controller.reload(JSON.stringify(referenceContextMenus())), true);
   assert.equal(controller.active().profile.id, "player");
   assert.equal(doc.querySelector("#context-menu-override").disabled, false);
@@ -850,6 +853,62 @@ test("context menu keyboard navigation wraps and consumes only handled keys", as
   assert.equal(menu(), null);
   assert.equal(doc.activeElement, row);
   assert.equal(copy.mock.callCount(), 0);
+  assert.deepEqual(sends, []);
+});
+
+test("the keyboard chooser keeps adjacent matches, filters masked actions and opens the selected target", async (t) => {
+  const config = referenceContextMenus();
+  const actions = config.rules.find(({ id }) => id === "object").actions;
+  config.rules = [
+    { id: "left", pattern: "Alpha", priority: 100, captures: {}, actions },
+    { id: "right", pattern: "Beta", priority: 300, captures: {}, actions },
+    { id: "overlap", pattern: "haBe|taAl", priority: 50, captures: {}, actions },
+    { id: "mask", pattern: "VoidAlpha|Void", priority: 200, captures: {}, actions: [] }
+  ];
+  config.profiles[0].rules = config.rules.map(({ id }) => id);
+  const { controller, doc, window, sends } = await fixture(t, JSON.stringify(config));
+  const copy = t.mock.fn();
+  Object.defineProperty(window.navigator, "clipboard", { value: { writeText: copy } });
+  const advance = controlOutputTimers(t);
+  const output = doc.createElement("div");
+  const rows = ["AlphaBeta Void", "BetaAlpha Void", "VoidAlpha Beta", "VoidAlpha"].map((text) => {
+    const row = doc.createElement("div");
+    row.tabIndex = 0;
+    row.textContent = text;
+    output.append(row);
+    return row;
+  });
+  doc.body.append(output);
+  controller.bindOutput(output, window);
+  await advance();
+
+  const open = (row) => {
+    row.focus();
+    const event = new window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const items = () => [...doc.querySelectorAll("[role=menuitem]")];
+  const labels = () => items().map((item) => item.textContent);
+  for (const [row, expected] of [[rows[0], ["Alpha", "Beta"]], [rows[1], ["Beta", "Alpha"]]]) {
+    assert.equal(open(row), true);
+    assert.deepEqual(labels(), expected);
+    doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.deepEqual(labels(), []);
+    assert.equal(doc.activeElement, row);
+    assert.equal(open(row), true);
+    items()[1].click();
+    assert.deepEqual(labels(), ["Copy to Clipboard"]);
+    items()[0].click();
+    assert.deepEqual(copy.mock.calls.at(-1).arguments, [expected[1]]);
+    assert.equal(doc.activeElement, row);
+  }
+  assert.equal(open(rows[2]), true);
+  assert.deepEqual(labels(), ["Copy to Clipboard"]);
+  items()[0].click();
+  assert.deepEqual(copy.mock.calls.map(({ arguments: args }) => args), [["Beta"], ["Alpha"], ["Beta"]]);
+  assert.equal(open(rows[3]), false, "a masked reference with no remaining action leaves the native menu");
+  assert.deepEqual(labels(), []);
   assert.deepEqual(sends, []);
 });
 

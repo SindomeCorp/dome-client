@@ -1789,6 +1789,11 @@ test("context menus: the keyboard chooser keeps adjacent custom matches in readi
       if (!await items.count()) await page.keyboard.press("Shift+F10");
       return items.allTextContents();
     }).toEqual(ordered);
+    await page.keyboard.press("Escape");
+    await expect(items).toHaveCount(0);
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Shift+F10");
+    await expect(items).toHaveText(ordered);
     await page.keyboard.press("Home");
     await page.keyboard.press("Enter");
     await expect(items).toHaveText(["Copy to Clipboard"]);
