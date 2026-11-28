@@ -380,6 +380,8 @@ test("context menus: optional underlines follow active regex rules without chang
   const underline = page.locator("#context-menu-underline");
   await expect(underline).not.toBeChecked();
   await expect(underline).toBeEnabled();
+  await expect(page.locator("#context-menu-underline-help")).toBeHidden();
+  await expect(underline).not.toHaveAttribute("aria-describedby");
   await underline.check();
   await page.locator("#button-client-options-close").click();
   await expect.poll(() => underlinedText(row)).toBe("#123:look#456.name");
@@ -437,6 +439,46 @@ test("context menus: optional underlines follow active regex rules without chang
   const screenshot = "tmp/context-menu-review/underlined-output-" + page.context().browser().browserType().name() + ".png";
   await page.screenshot({ path: screenshot });
   await chmod(screenshot, 0o600);
+});
+
+test("real client explains unavailable underlining and still opens reference menus", async ({ page }) => {
+  await page.addInitScript((config) => {
+    window.localStorage.setItem("dc-context-menus", JSON.stringify(config));
+    window.localStorage.setItem("dc-context-menus-preferences", JSON.stringify({ underline: true }));
+    Object.defineProperty(window, "Highlight", { configurable: true, value: undefined });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { async writeText(text) { window.contextCopied = text; } }
+    });
+  }, referenceContextMenus());
+  const initial = await fixtureState(page);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(initial.connections);
+  await page.locator("#button-client-options").click();
+  await page.locator("#client-options-tab-context").click();
+  const underline = page.locator("#context-menu-underline");
+  await expect(underline).toBeChecked();
+  await expect(underline).toBeDisabled();
+  await expect(underline).toHaveAccessibleDescription("Underlining is not supported in this browser.");
+  await expect(page.locator("#context-menu-underline-help")).toBeVisible();
+  await page.locator("#button-client-options-close").click();
+
+  await socketFeed(page, "Without underlining #123:look\r\n");
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Without underlining #123:look" });
+  await expect(row).toBeVisible();
+  await row.focus();
+  const menu = page.getByRole("menu", { name: "Reference actions" });
+  await expect.poll(async () => {
+    if (!await menu.count()) await page.keyboard.press("Shift+F10");
+    return menu.count();
+  }).toBe(1);
+  await menu.getByRole("menuitem", { name: "Copy to Clipboard", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("#123:look");
+  expect(await underlinedText(row)).toBe("");
+  expect(pageErrors).toEqual([]);
+  expect((await fixtureState(page)).commands.slice(initial.commands.length)).toEqual([]);
 });
 
 test("real reference menus omit unavailable Copy and keep native menus for copy-only rules", async ({ page }) => {
