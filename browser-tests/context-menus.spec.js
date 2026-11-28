@@ -3657,6 +3657,59 @@ test("real Connect handles saved, website-only, and newly added characters", asy
   });
 });
 
+test("real Connect Forget All requires confirmation and preserves preferences", async ({ page }) => {
+  const saved = {
+    "stored-users": ["alpha", "backup"],
+    "user-alpha-passwd": "fixture-alpha",
+    "user-backup-passwd": "fixture-backup",
+    "last-username": "alpha",
+    "dc-user-login": "connect alpha fixture-alpha"
+  };
+  const preferences = {
+    "game-transport-tls:secure-fixture.invalid:7443": true,
+    "my-input-buffer": ["look"]
+  };
+  const stored = () => page.evaluate((keys) => Object.fromEntries(
+    keys.map((key) => [key, JSON.parse(window.localStorage.getItem(key))])
+  ), [...Object.keys(saved), ...Object.keys(preferences)]);
+  await page.goto("/fixture/connect/");
+  await page.evaluate((entries) => {
+    for (const [key, value] of Object.entries(entries)) {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
+  }, { ...saved, ...preferences });
+  await page.reload();
+
+  const picker = page.locator("#user-picker");
+  const toggle = picker.locator(".dropdown-toggle");
+  const forget = picker.getByText("Forget All", { exact: true });
+  const password = page.getByLabel("PASSWORD", { exact: true });
+  await expect(password).toHaveValue("fixture-alpha");
+  await toggle.click();
+  const canceled = page.waitForEvent("dialog", { timeout: 5000 }).then(async (dialog) => {
+    const details = [dialog.type(), dialog.message()];
+    await dialog.dismiss();
+    return details;
+  });
+  await forget.click();
+  expect(await canceled).toEqual(["confirm", "You really want to delete all local user profiles?"]);
+  expect(await stored()).toEqual({ ...saved, ...preferences });
+  await expect(password).toHaveValue("fixture-alpha");
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await Promise.all([
+    page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame(), timeout: 5000 }),
+    forget.click()
+  ]);
+  await expect(picker).toBeHidden();
+  await expect(page.getByLabel("CHARACTER NAME", { exact: true })).toBeVisible();
+  await expect(password).toHaveValue("");
+  expect(await stored()).toEqual({
+    ...Object.fromEntries(Object.keys(saved).map((key) => [key, null])),
+    ...preferences
+  });
+});
+
 test("real Connect auto-selects a stored character only when it exists", async ({ page }) => {
   await page.addInitScript(() => {
     if (window.location.pathname !== "/fixture/connect/") return;
