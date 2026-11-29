@@ -4539,6 +4539,35 @@ test("real Connect handles saved, website-only, and newly added characters", asy
   });
 });
 
+test("real Connect keeps a character selectable when its saved password is missing", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.localStorage.setItem("stored-users", JSON.stringify(["orphaned"]));
+  });
+  await page.goto("/fixture/connect/");
+  const picker = page.locator("#user-picker");
+  const toggle = picker.locator(".dropdown-toggle");
+  const name = page.locator("#moo-username");
+  const password = page.getByLabel("PASSWORD", { exact: true });
+  await expect(picker).toBeVisible();
+  await expect(name).toBeHidden();
+  await expect(picker.locator(".user-picker-label")).toHaveText("{character name}");
+  await expect(password).toHaveValue("");
+  await toggle.click();
+  const item = picker.locator("li.username").filter({ hasText: "orphaned" });
+  await expect(item).toHaveAttribute("tabindex", "-1");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  await toggle.click();
+  await item.click();
+  await expect(picker.locator(".user-picker-label")).toHaveText("orphaned");
+  await expect(name).toHaveValue("orphaned");
+  await expect(password).toHaveValue("");
+  expect(errors).toEqual([]);
+});
+
 test("real Connect Forget All requires confirmation and preserves preferences", async ({ page }) => {
   const saved = {
     "stored-users": ["alpha", "backup"],

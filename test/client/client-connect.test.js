@@ -298,6 +298,77 @@ test("connect action stores login only when credentials are present", (t) => {
   assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555");
 });
 
+test("unavailable saved-character controls leave the manual Connect fields alone", async (t) => {
+  for (const missing of ["#moo-username", "#moo-password", "#user-picker", ".user-picker-label", "saved names"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<!doctype html><html><body>
+        <div id="user-picker" class="hide"><span class="user-picker-label">Choose</span></div>
+        <input id="moo-username" value="manual">
+        <input id="moo-password" value="fixture">
+      </body></html>`);
+      const doc = window.document;
+      if (missing !== "saved names") doc.querySelector(missing).remove();
+      const getUser = t.mock.fn(() => ({ username: "saved", password: "saved-fixture" }));
+      bindSavedUserPicker({
+        doc,
+        win: window,
+        logger: { info: t.mock.fn() },
+        savedUsersStore: { getUser },
+        usernames: missing === "saved names" ? [] : ["saved"]
+      });
+      assert.equal(getUser.mock.callCount(), 0);
+      const picker = doc.getElementById("user-picker");
+      if (picker) assert.equal(picker.classList.contains("hide"), true);
+      const name = doc.getElementById("moo-username");
+      if (name) assert.equal(name.value, "manual");
+      const password = doc.getElementById("moo-password");
+      if (password) assert.equal(password.value, "fixture");
+    });
+  }
+});
+
+test("saved-character picker tolerates missing optional menu controls", async (t) => {
+  for (const missing of [".dropdown-menu", ".divider", ".dropdown-toggle"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<!doctype html><html><body>
+        <div id="user-picker" class="hide">
+          <button class="dropdown-toggle"></button>
+          <span class="user-picker-label">Choose</span>
+          <ul class="dropdown-menu"><li class="divider"></li></ul>
+        </div>
+        <input id="moo-username" value="manual">
+        <input id="moo-password" value="">
+      </body></html>`);
+      const doc = window.document;
+      doc.querySelector(missing).remove();
+      const log = t.mock.fn();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindSavedUserPicker({
+        doc,
+        win: window,
+        logger: { info: log },
+        savedUsersStore: { getUser: () => ({ username: "saved", password: "fixture" }) },
+        usernames: ["saved"]
+      });
+      const picker = doc.getElementById("user-picker");
+      assert.equal(picker.querySelector(".user-picker-label").textContent, "saved");
+      assert.equal(doc.getElementById("moo-password").value, "fixture");
+      assert.equal(log.mock.callCount(), 0, "no preset characters should be logged");
+      const toggle = picker.querySelector(".dropdown-toggle");
+      if (toggle) {
+        const opening = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+        toggle.dispatchEvent(opening);
+        assert.equal(opening.defaultPrevented, true);
+        assert.equal(toggle.getAttribute("aria-expanded"), "true");
+        toggle.click();
+        assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+});
+
 test("saved user picker handles preset characters, commands, and menu dismissal", (t) => {
   const html = `<!doctype html><html><body>
     <div id="user-picker" class="hide">
@@ -305,6 +376,7 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
       <span class="user-picker-label"></span>
       <ul class="dropdown-menu">
         <li class="character" data-username="Preset">Preset</li>
+        <li class="character" data-username="Second">Second</li>
         <li class="divider"></li>
         <li class="command" data-command="newChar">New</li>
         <li class="command" data-command="purgeAll">Purge</li>
@@ -326,9 +398,10 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
   const reload = t.mock.fn();
   const confirm = t.mock.fn(() => true);
   confirm.mock.mockImplementationOnce(() => false);
+  const prompt = t.mock.fn(() => "newbie");
   const pickerWindow = {
     confirm,
-    prompt: () => "newbie",
+    prompt,
     location: { reload }
   };
 
@@ -346,6 +419,15 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
   assert.ok(!picker.classList.contains("hide"));
   assert.equal(window.document.getElementById("moo-username").value, "hero");
   assert.equal(picker.querySelectorAll("li.username").length, 1);
+  assert.equal(window.document.getElementById("moo-username").style.display, "none");
+  assert.deepEqual([...picker.querySelectorAll(".dropdown-menu li")].map((item) => item.getAttribute("tabindex")), [
+    "-1", "-1", "-1", null, "-1", "-1"
+  ]);
+  assert.deepEqual(logger.info.mock.calls[0].arguments, ["Preset characters: preset, second"]);
+  const priorLogs = logger.info.mock.callCount();
+  picker.querySelector(".divider").click();
+  assert.equal(logger.info.mock.callCount(), priorLogs);
+  assert.equal(prompt.mock.callCount(), 0);
 
   toggle.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
   assert.ok(picker.classList.contains("open"));
@@ -357,11 +439,15 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
 
   picker.querySelector("[data-command='newChar']").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   assert.equal(window.document.getElementById("moo-username").value, "newbie");
+  assert.equal(window.document.activeElement, window.document.getElementById("moo-password"));
+  assert.deepEqual(prompt.mock.calls[0].arguments, ["What is your character name?"]);
+  assert.deepEqual(logger.info.mock.calls.at(-1).arguments, ["Command selected: newChar"]);
 
   const forget = picker.querySelector("[data-command='purgeAll']");
   forget.click();
   assert.equal(savedUsersStore.purge.mock.callCount(), 0);
   assert.equal(reload.mock.callCount(), 0);
+  assert.equal(prompt.mock.callCount(), 1, "canceling deletion must not open the Add Character prompt");
   forget.click();
   assert.equal(savedUsersStore.purge.mock.callCount(), 1);
   assert.equal(reload.mock.callCount(), 1);
