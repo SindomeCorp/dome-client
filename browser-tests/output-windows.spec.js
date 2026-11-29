@@ -3300,6 +3300,40 @@ test("a real saved log keeps nowrap blocks and interactive media across an expor
   await expect(group.locator("img")).toHaveCount(0);
 });
 
+test("real output keeps multiple media toggles independent on one ANSI row", async ({ page }) => {
+  await page.route("https://media.example/**", (route) => route.abort());
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  const image = "https://media.example/picture.png?a=1&b=2";
+  const video = "https://media.example/movie.mp4";
+  await page.request.post("/fixture/data", {
+    data: { text: "media fixtures " + image + " \u001b[31m" + video + "\u001b[0m after #123\r\n" }
+  });
+  const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "media fixtures" });
+  await expect(row.getByRole("link").first()).toHaveAttribute("href", image);
+  await expect(row.getByRole("link").nth(1)).toHaveAttribute("href", video);
+  await expect(row.locator(".all-copy")).toHaveText("#123");
+  const buttons = row.getByRole("button", { name: "Toggle media preview" });
+  const first = buttons.nth(0);
+  const second = buttons.nth(1);
+  await expect(buttons).toHaveCount(2);
+  await expect(row.locator("img, video")).toHaveCount(0);
+  await first.focus();
+  await first.press("Enter");
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  await expect(row.locator("img")).toHaveAttribute("src", image);
+  await expect(second).toHaveAttribute("aria-expanded", "false");
+  await second.click();
+  await expect(row.locator("video source")).toHaveAttribute("src", video);
+  await expect(second).toHaveAttribute("aria-expanded", "true");
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await expect(row.locator("img")).toHaveCount(0);
+  await expect(row.locator("video source")).toHaveAttribute("src", video);
+});
+
 test("downloaded media previews work independently and load only when opened", async ({ page }) => {
   await page.evaluate(() => window.outputTest.feed("https://media.example/picture.png\nhttps://media.example/movie.mp4\n"));
   const downloadPromise = page.waitForEvent("download");

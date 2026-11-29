@@ -143,6 +143,10 @@ test("local echo matching an active output filter stays in main", async (t) => {
   };
   assert.deepEqual(output("main"), [echo]);
   assert.deepEqual(output("secondary"), ["[-][Team-Chat] server output"]);
+  assert.equal(manager.views.main.element.querySelector(".input-echo")?.textContent, echo);
+  assert.equal(manager.views.secondary.element.querySelector(".input-echo"), null);
+  const html = (await exportSnapshot(await manager.snapshot(), { client: manager.client })).join("");
+  assert.ok(html.includes("<span class=\"input-echo\">[-][Team-Chat] local echo</span></div>"), "exported echo closes its span");
 });
 
 test("global and custom flags enforce policy without deleting saved rules", async (t) => {
@@ -648,6 +652,79 @@ test("preference exports round-trip output windows and older files preserve them
   assert.equal(manager.settings.position, "top");
   assert.equal(manager.importSettings({ version: 100 }).valid, false);
   assert.equal(manager.settings.position, "top");
+});
+
+test("rendered output keeps ANSI references, host links, and plain text in order", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  const first = "before #123 \u001b[31m$alpha_2 #456\u001b[0m https://fixture.invalid/doc?a=1&b=2 end $beta_3";
+  const second = "[host=192.0.2.1] [HOST=fixture.invalid] [host=192.0.2.1] [host=unknown]";
+  await feed(first + "\n" + second + "\n\n");
+  const [links, hosts, blank] = manager.views.main.element.querySelectorAll("[data-output-id]");
+  assert.equal(links.textContent, "before #123 $alpha_2 #456 https://fixture.invalid/doc?a=1&b=2 end $beta_3");
+  assert.deepEqual([...links.querySelectorAll(".all-copy")].map((span) => span.textContent), ["#123", "$alpha_2", "#456", "$beta_3"]);
+  const anchor = links.querySelector("a");
+  assert.equal(anchor.getAttribute("href"), "https://fixture.invalid/doc?a=1&b=2");
+  assert.equal(anchor.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(anchor.getAttribute("target"), "_blank");
+  assert.equal(links.querySelector("[data-output-media]"), null);
+  assert.equal(hosts.textContent, "192.0.2.1 fixture.invalid 192.0.2.1 unknown");
+  assert.deepEqual([...hosts.querySelectorAll("a")].map((link) => link.getAttribute("href")), [
+    "https://whatismyipaddress.com/ip/192.0.2.1",
+    "https://whatismyipaddress.com/hostname-ip?DOMAINNAME=fixture.invalid",
+    "https://whatismyipaddress.com/ip/192.0.2.1"
+  ]);
+  assert.ok([...hosts.querySelectorAll("a")].every((link) => link.target === "_blank" && link.rel === "noopener noreferrer"));
+  assert.deepEqual([...hosts.querySelectorAll("a")].map((link) => link.textContent), ["192.0.2.1", "fixture.invalid", "192.0.2.1"]);
+  assert.ok(blank);
+  assert.ok(blank.querySelector("br")?.parentElement === blank);
+});
+
+test("live and exported output keep media controls independent on one ANSI row", async (t) => {
+  const { manager, client, doc, feed } = await createOutputApp(t);
+  const image = "https://fixture.invalid/picture.png?a=1&b=2";
+  const video = "https://fixture.invalid/movie.mp4";
+  client.preferences.imagePreview = true;
+  await feed("Media " + image + " \u001b[32m" + video + "\u001b[0m end\n");
+  const row = manager.views.main.element.querySelector("[data-output-id]");
+  const [first, second] = row.querySelectorAll("button[data-output-media]");
+  const slots = [...row.querySelectorAll("[data-preview-for]")];
+  assert.equal(slots.length, 2);
+  assert.notEqual(first.dataset.outputMedia, second.dataset.outputMedia);
+  assert.deepEqual(slots.map((slot) => slot.dataset.previewFor), [first.dataset.outputMedia, second.dataset.outputMedia]);
+  assert.equal(first.dataset.outputUrl, image);
+  assert.equal(second.dataset.outputUrl, video);
+  assert.equal(first.getAttribute("aria-expanded"), "true");
+  assert.equal(first.textContent, "▾");
+  assert.equal(second.getAttribute("aria-expanded"), "true");
+  assert.equal(slots[0].querySelector("img")?.getAttribute("src"), image);
+  assert.equal(slots[1].querySelector("video source")?.getAttribute("src"), video);
+  assert.equal(row.querySelector("template"), null);
+
+  first.click();
+  assert.equal(first.getAttribute("aria-expanded"), "false");
+  assert.equal(first.textContent, "▸");
+  assert.equal(slots[0].querySelector("img"), null);
+  assert.equal(slots[0].textContent, "");
+  assert.equal(slots[1].querySelector("video source")?.getAttribute("src"), video);
+  first.click();
+  assert.equal(first.getAttribute("aria-expanded"), "true");
+  assert.equal(first.textContent, "▾");
+  assert.equal(slots[0].querySelector("img")?.getAttribute("src"), image);
+
+  const exported = doc.createElement("div");
+  exported.innerHTML = (await exportSnapshot(await manager.snapshot(), { client })).join("");
+  const exportedControls = [...exported.querySelectorAll("button[data-output-media]")];
+  assert.deepEqual(exportedControls.map((button) => [button.getAttribute("aria-expanded"), button.textContent]), [["false", "▸"], ["false", "▸"]]);
+  assert.equal(exported.querySelector("img, video"), null);
+  const templates = [...exported.querySelectorAll("template")];
+  assert.equal(templates.length, 2);
+  for (const [index, button] of exportedControls.entries()) {
+    const slot = button.nextElementSibling;
+    assert.equal(slot?.dataset.previewFor, button.dataset.outputMedia);
+    assert.ok(slot.nextElementSibling === templates[index], "the saved preview script reads the template after the slot");
+  }
+  assert.equal(templates[0].content.querySelector("img")?.getAttribute("src"), image);
+  assert.equal(templates[1].content.querySelector("video source")?.getAttribute("src"), video);
 });
 
 test("media mounts once and remounting historical rows does not retrigger alerts", async (t) => {
