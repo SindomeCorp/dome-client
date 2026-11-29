@@ -150,7 +150,7 @@ test("local echo matching an active output filter stays in main", async (t) => {
 });
 
 test("global and custom flags enforce policy without deleting saved rules", async (t) => {
-  const stored = { ...outputWindowDefaults(), open: true, selected: ["custom-one"], custom: [{ id: "custom-one", name: "One", pattern: "chat" }] };
+  const stored = { ...outputWindowDefaults(), open: true, selected: ["custom-one", "grid-output"], custom: [{ id: "custom-one", name: "One", pattern: "chat" }] };
   const { manager, doc, feed } = await createOutputApp(t, { config: { enabled: false, customRegexEnabled: false }, stored });
   await feed("chat\n");
   assert.equal(manager.views.main.index.length, 1);
@@ -164,6 +164,8 @@ test("global and custom flags enforce policy without deleting saved rules", asyn
   });
   assert.equal(imported.skipped, 1);
   assert.equal(manager.settings.custom[0].id, "custom-one");
+  assert.deepEqual(manager.settings.selected, ["custom-one"]);
+  assert.equal(manager.importSettings({ version: 100 }).valid, false);
   assert.deepEqual(manager.settings.selected, ["custom-one"]);
 });
 
@@ -633,11 +635,35 @@ test("discarding custom filter previews releases routing work without disabling 
   assert.equal(manager.runner.pendingLines, 0);
   const index = manager.views.secondary.index;
   assert.deepEqual(Array.from({ length: index.length }, (_, i) => recordText(index.at(i))), ["live before", "live after"]);
+
+  const failing = await post(() => client.parseSocketData("live failure\n"));
+  failing.reply({ activeRule: rule.id });
+  failing.reply({ error: "Fixture rule was suspended." });
+  await manager.idle();
+  assert.equal(manager.runner.suspended.has(rule.id), true);
+  const layout = doc.querySelector("#output-layout");
+  layout.value = "top";
+  layout.dispatchEvent(new win.Event("change"));
+  assert.equal(manager.runner.suspended.has(rule.id), true, "a layout change must not re-enable a suspended filter");
+
+  const saved = doc.querySelector("#client-options-save-indicator");
+  saved.classList.add("hide");
+  edit();
+  doc.querySelector("#output-rule-pattern").value = "^recovered";
+  doc.querySelector("#output-rule-form").dispatchEvent(new win.Event("submit", { cancelable: true }));
+  assert.equal(saved.classList.contains("hide"), false);
+  assert.equal(manager.runner.suspended.has(rule.id), false);
+  const recovered = await post(() => client.parseSocketData("recovered output\n"));
+  assert.deepEqual(recovered.request.rules, [{ ...rule, pattern: "^recovered" }]);
+  recovered.reply({ matches: [true] });
+  await manager.idle();
+  assert.equal(recordText(index.at(index.length - 1)), "recovered output");
 });
 
 test("preference exports round-trip output windows and older files preserve them", async (t) => {
   const { manager } = await createOutputApp(t);
-  manager.updateSettings({ position: "top", selected: ["ooc-chat"] });
+  const custom = { id: "custom-export", name: "Exported filter", pattern: "^fixture" };
+  manager.updateSettings({ position: "top", selected: ["ooc-chat", custom.id], custom: [custom] });
   const options = { options: {}, get() {} };
   const actions = {
     getOutputWindows: () => manager.settings, importOutputWindows: (value) => manager.importSettings(value),
@@ -648,6 +674,8 @@ test("preference exports round-trip output windows and older files preserve them
   manager.resetSettings();
   await importClientOptionsJson({ file: { text: async () => JSON.stringify(payload) }, options, actions, applyOptionValue() {}, refreshClientOptions() {}, showToast() {} });
   assert.equal(manager.settings.position, "top");
+  assert.deepEqual(manager.settings.custom, [{ ...custom, ignoreCase: false }]);
+  assert.deepEqual(manager.settings.selected, ["ooc-chat", custom.id]);
   await importClientOptionsJson({ file: { text: async () => JSON.stringify({ preferences: {} }) }, options, actions, applyOptionValue() {}, refreshClientOptions() {}, showToast() {} });
   assert.equal(manager.settings.position, "top");
   assert.equal(manager.importSettings({ version: 100 }).valid, false);
@@ -994,6 +1022,11 @@ test("toolbar pause always controls main and secondary uses the same styled paus
   const { manager, doc, client } = await createOutputApp(t);
   manager.updateSettings({ open: true });
   const secondary = doc.querySelector("[data-output-pause=secondary]");
+  const expectMainPause = (action) => {
+    assert.equal(client.scrollButton.getAttribute("aria-label"), action + " main scrolling");
+    assert.equal(client.scrollButton.title, action + " main output scrolling");
+  };
+  expectMainPause("Pause");
   secondary.click();
   assert.equal(manager.views.secondary.paused, true);
   assert.equal(client.scrollButton.classList.contains("btn-primary"), true);
@@ -1001,6 +1034,7 @@ test("toolbar pause always controls main and secondary uses the same styled paus
   assert.equal(manager.views.main.paused, true);
   assert.equal(manager.views.secondary.paused, true);
   assert.equal(client.scrollButton.classList.contains("btn-danger"), true);
+  expectMainPause("Resume");
   assert.equal(secondary.classList.contains("btn-danger"), true);
   assert.equal(secondary.textContent, client.scrollButton.textContent);
   assert.ok(secondary.querySelector("svg"));
@@ -1008,6 +1042,10 @@ test("toolbar pause always controls main and secondary uses the same styled paus
   client.onToggleAutoScroll();
   assert.equal(manager.views.secondary.paused, false, "keyboard shortcut still follows the active pane");
   assert.equal(manager.views.main.paused, true);
+  manager.updateSettings({ open: false });
+  client.onToggleAutoScroll({ type: "click" });
+  assert.equal(manager.views.main.paused, false);
+  expectMainPause("Pause");
 });
 
 test("following the newest output excludes pane padding and avoids redundant native scroll writes", async (t) => {

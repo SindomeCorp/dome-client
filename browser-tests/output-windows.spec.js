@@ -479,6 +479,50 @@ test("the real Options import distinguishes malformed files from a partial impor
   await expect(page.locator("#secondaryoutfontsize-option input")).toHaveValue("17.5");
 });
 
+test("real Options imports built-in filters while retaining custom filters disabled by the game", async ({ page }) => {
+  const savedFilter = { id: "custom-kept", name: "Kept custom filter", pattern: "^saved custom" };
+  await page.addInitScript((custom) => {
+    const key = "dc-output-windows";
+    if (!window.localStorage.getItem(key)) {
+      window.localStorage.setItem(key, JSON.stringify({ version: 1, open: true, selected: [custom.id], custom: [custom] }));
+    }
+  }, savedFilter);
+  const connect = async () => {
+    const previous = (await (await page.request.get("/fixture/state")).json()).connections;
+    await page.goto("/?entry=real&custom=off");
+    await expect.poll(async () => (await (await page.request.get("/fixture/state")).json()).connections).toBeGreaterThan(previous);
+  };
+  await connect();
+  const importedFilter = { id: "custom-unavailable", name: "Unavailable imported filter", pattern: "^imported custom" };
+  await page.locator("#button-client-options").click();
+  await page.locator("#client-options-tab-importexport").click();
+  await page.locator("#client-options-import-file").setInputFiles({
+    name: "output-settings.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      preferences: {},
+      outputWindows: { version: 1, open: true, position: "left", selected: ["grid-output", importedFilter.id], custom: [importedFilter] }
+    }))
+  });
+  await expect(page.locator("#client-options-import-export-indicator")).toHaveText("Preferences imported.");
+  await expect(page.locator("#lineBuffer")).toContainText("Skipped 1 invalid imported option value.");
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Custom Filters/ }).click();
+  const retained = page.getByRole("checkbox", { name: /Kept custom filter/ });
+  await expect(retained).toBeChecked();
+  await expect(retained).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: /Unavailable imported filter/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Player Filters/ }).click();
+  await expect(page.getByLabel("Grid Output", { exact: true })).toBeChecked();
+  await page.locator("#button-client-options-close").click();
+
+  await connect();
+  const response = await page.request.post("/fixture/data", { data: { text: "[g] imported preset\nsaved custom line\nimported custom line\n" } });
+  expect(response.ok()).toBe(true);
+  await expect(page.locator("#output-workspace")).toHaveAttribute("data-position", "left");
+  await expect(page.locator("#secondaryBuffer [data-output-id]")).toHaveText(["[g] imported preset"]);
+  await expect(page.locator("#lineBuffer [data-output-id]")).toHaveText(["saved custom line", "imported custom line"]);
+});
+
 test("the real Options import keeps newer imports and resets when an older file finishes late", async ({ page }) => {
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previous = await connections();
@@ -2014,6 +2058,11 @@ test("the real layout picker redocks without stealing focus and can cancel a spl
   await expect(popup.locator("#secondaryBuffer")).toContainText(retained);
   await page.bringToFront();
   await openOptions();
+  await page.getByRole("tab", { name: /^Player Filters/ }).click();
+  await page.getByLabel("SIC", { exact: true }).check();
+  const sic = "|C| Fresh SIC after filter change";
+  await feed(sic);
+  await expect(popup.locator("#secondaryBuffer")).toContainText("Fresh SIC after filter change");
   await layout.focus();
   await layout.selectOption("left");
   await expect.poll(() => popup.isClosed()).toBe(true);
@@ -2035,7 +2084,7 @@ test("the real layout picker redocks without stealing focus and can cancel a spl
       return message;
     });
     const [message] = await Promise.all([confirmation, layout.selectOption("single")]);
-    expect(message).toContain("retained output will return to the main window");
+    expect(message).toBe("Close the secondary output window? Its retained output will return to the main window.");
   };
   await chooseSingle(false);
   await expect(layout).toHaveValue("left");
@@ -2052,6 +2101,26 @@ test("the real layout picker redocks without stealing focus and can cancel a spl
   await expect(dock).toContainText(fresh);
   await expect(dock).not.toContainText(retained);
   await expect(main).toContainText(retained);
+});
+
+test("real Pause follows focus in the secondary header without toggling the main pane", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const initial = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(initial);
+  await page.locator("#button-output-split").click();
+  const main = page.locator("#lineBuffer");
+  const dock = page.locator("#secondaryBuffer");
+  await main.focus();
+  const secondaryHeader = page.locator("#output-secondary-panel header");
+  const closeSecondary = secondaryHeader.getByRole("button", { name: "Close secondary output window" });
+  await closeSecondary.focus();
+  await expect(closeSecondary).toBeFocused();
+  await page.keyboard.press("Pause");
+  await expect(secondaryHeader.getByRole("button", { name: "Resume secondary scrolling" })).toBeVisible();
+  await expect(page.locator("#button-auto-scroll")).toHaveAttribute("title", "Pause main output scrolling");
+  await expect(main).not.toHaveClass(/scroll-disabled/);
+  await expect(dock).toHaveClass(/scroll-disabled/);
 });
 
 test("real split reprojection preserves paused main scrollback and keeps old routed rows in main", async ({ page }) => {
