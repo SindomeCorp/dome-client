@@ -333,7 +333,20 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   });
   bindConnectPanelNavigation({ doc: window.document });
 
-  window.document.dispatchEvent(new window.KeyboardEvent("keypress", { key: "Enter", bubbles: true }));
+  const username = window.document.getElementById("moo-username");
+  const password = window.document.getElementById("moo-password");
+  const press = (key, shiftKey = false) => password.dispatchEvent(new window.KeyboardEvent("keypress", { key, shiftKey, bubbles: true }));
+  press("x");
+  press("Enter", true);
+  password.value = "";
+  press("Enter");
+  password.value = "pw";
+  username.value = "";
+  press("Enter");
+  assert.equal(connect.mock.callCount(), 0, "unrelated keys and incomplete credentials must leave Connect idle");
+  username.value = "hero";
+  press("Enter");
+  assert.equal(connect.mock.callCount(), 1);
   window.document.getElementById("connect_as").click();
   window.document.getElementById("connect_now").dispatchEvent(new window.Event("click", { cancelable: true }));
   window.document.querySelector(".btn-connect-guest").dispatchEvent(new window.Event("click", { cancelable: true }));

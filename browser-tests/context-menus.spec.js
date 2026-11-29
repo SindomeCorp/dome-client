@@ -4609,6 +4609,41 @@ test("real Connect auto-selects a stored character only when it exists", async (
   expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("dc-user-login")))).toBe("connect backup fixture-backup");
 });
 
+test("real Connect ignores incomplete credentials and other keypresses", async ({ page }) => {
+  const navigations = [];
+  await page.route("**/player-client/**", (route) => {
+    navigations.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" });
+  });
+  await page.goto("/fixture/connect/");
+  const username = page.getByLabel("CHARACTER NAME", { exact: true });
+  const password = page.getByLabel("PASSWORD", { exact: true });
+  const staysOnConnect = async () => {
+    await expect(page).toHaveURL(/\/fixture\/connect\//);
+    expect(navigations).toEqual([]);
+    expect(await page.evaluate(() => window.localStorage.getItem("dc-user-login"))).toBeNull();
+  };
+
+  await username.fill("fixture-char");
+  await password.press("Enter");
+  await staysOnConnect();
+  await username.clear();
+  await password.fill("fixture-pass");
+  await password.press("Enter");
+  await staysOnConnect();
+  await username.fill("fixture-char");
+  await password.press("x");
+  await staysOnConnect();
+  await password.fill("fixture-pass");
+  await password.press("Shift+Enter");
+  await staysOnConnect();
+
+  await password.press("Enter");
+  await expect(page).toHaveTitle("Local navigation fixture");
+  expect(navigations).toEqual(["/player-client/"]);
+  expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("dc-user-login")))).toBe("connect fixture-char fixture-pass");
+});
+
 test("real Connect follows saved TLS independently for each host and port", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("game-transport-tls:secure-fixture.invalid:7443", "true");
