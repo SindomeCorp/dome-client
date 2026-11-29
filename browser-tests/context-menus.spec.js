@@ -4638,6 +4638,32 @@ test("real Connect auto-selects a stored character only when it exists", async (
   expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("dc-user-login")))).toBe("connect backup fixture-backup");
 });
 
+test("real Connect guest and manual actions navigate once with the expected command state", async ({ page }) => {
+  const errors = [];
+  const paths = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/player-client/**", (route) => {
+    paths.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" });
+  });
+  await page.goto("/fixture/connect/");
+  await page.getByRole("link", { name: "Connect as a Guest", exact: true }).click();
+  await expect(page).toHaveTitle("Local navigation fixture");
+  await expect(page).toHaveURL(/\/player-client\/$/);
+  expect(paths).toEqual(["/player-client/"]);
+  expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("dc-initial-command")))).toBe("connect guest");
+  await page.evaluate(() => window.localStorage.setItem("dc-user-login", JSON.stringify("connect fixture-char fixture-password")));
+
+  await page.goto("/fixture/connect/");
+  await page.getByRole("link", { name: "Connect Manually", exact: true }).click();
+  await expect(page).toHaveTitle("Local navigation fixture");
+  await expect(page).toHaveURL(/\/player-client\/$/);
+  expect(paths).toEqual(["/player-client/", "/player-client/"]);
+  const queued = await page.evaluate(() => ["dc-initial-command", "dc-user-login"].map((key) => window.localStorage.getItem(key)));
+  expect(queued).toEqual([null, null]);
+  expect(errors).toEqual([]);
+});
+
 test("real Connect ignores incomplete credentials and other keypresses", async ({ page }) => {
   const navigations = [];
   await page.route("**/player-client/**", (route) => {

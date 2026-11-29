@@ -453,6 +453,47 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
   assert.equal(reload.mock.callCount(), 1);
 });
 
+test("incomplete Connect forms do not attach a credential shortcut", async (t) => {
+  for (const field of ["moo-username", "moo-password", null]) {
+    await t.test(field ?? "no credential fields", (t) => {
+      const html = field ? `<input id="${field}" value="fixture">` : "";
+      const { window } = setupDom(t, html);
+      const doc = window.document;
+      const connect = t.mock.fn();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindConnectPageActions({ doc, win: window, store: createStore(t), connect });
+      doc.dispatchEvent(new window.KeyboardEvent("keypress", { key: "Enter", bubbles: true }));
+      assert.equal(connect.mock.callCount(), 0);
+      assert.deepEqual(errors, []);
+    });
+  }
+});
+
+test("incomplete optional Connect panels keep their navigation controls inactive", async (t) => {
+  for (const missing of ["next_btn", "back_btn", "address_panel", "contact_panel"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<section id="address_panel"></section>
+        <section id="contact_panel" class="hidden-panel"></section>
+        <button id="next_btn"></button><button id="back_btn"></button>`);
+      const doc = window.document;
+      doc.getElementById(missing).remove();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindConnectPanelNavigation({ doc });
+      for (const id of ["next_btn", "back_btn"]) {
+        const button = doc.getElementById(id);
+        if (!button) continue;
+        const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+        button.dispatchEvent(event);
+        const hasBothPanels = missing !== "address_panel" && missing !== "contact_panel";
+        assert.equal(event.defaultPrevented, hasBothPanels);
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+});
+
 test("connect page actions support enter, connect_as, guests, and panel navigation", (t) => {
   const { window } = setupDom(t, `<!doctype html><html><body>
     <input id="moo-username" value="hero">
@@ -468,10 +509,11 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   </body></html>`, { suppressNavigationErrors: true });
   const store = createStore(t);
   const connect = t.mock.fn();
+  const navigation = { location: "" };
 
   bindConnectPageActions({
     doc: window.document,
-    win: window,
+    win: navigation,
     store,
     connect,
     guestConnectCommand: "connect visitor"
@@ -494,9 +536,18 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   assert.equal(connect.mock.callCount(), 1);
   window.document.getElementById("connect_as").click();
   window.document.getElementById("connect_now").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.querySelector(".btn-connect-guest").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.querySelector(".btn-connect-other").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.getElementById("next_btn").dispatchEvent(new window.Event("click", { cancelable: true }));
+  const guest = new window.Event("click", { cancelable: true });
+  window.document.querySelector(".btn-connect-guest").dispatchEvent(guest);
+  assert.equal(guest.defaultPrevented, true);
+  assert.equal(navigation.location, "/player-client/");
+  navigation.location = "";
+  const manual = new window.Event("click", { cancelable: true });
+  window.document.querySelector(".btn-connect-other").dispatchEvent(manual);
+  assert.equal(manual.defaultPrevented, true);
+  assert.equal(navigation.location, "/player-client/");
+  const next = new window.Event("click", { cancelable: true });
+  window.document.getElementById("next_btn").dispatchEvent(next);
+  assert.equal(next.defaultPrevented, true);
 
   assert.equal(connect.mock.callCount(), 3);
   assert.deepEqual(store.put.mock.calls[0].arguments, ["dc-initial-command", "connect visitor"]);
@@ -504,7 +555,9 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   assert.ok(!window.document.getElementById("contact_panel").classList.contains("hidden-panel"));
   assert.ok(window.document.getElementById("address_panel").classList.contains("hidden-panel"));
 
-  window.document.getElementById("back_btn").dispatchEvent(new window.Event("click", { cancelable: true }));
+  const back = new window.Event("click", { cancelable: true });
+  window.document.getElementById("back_btn").dispatchEvent(back);
+  assert.equal(back.defaultPrevented, true);
 
   assert.ok(window.document.getElementById("contact_panel").classList.contains("hidden-panel"));
   assert.ok(!window.document.getElementById("address_panel").classList.contains("hidden-panel"));
