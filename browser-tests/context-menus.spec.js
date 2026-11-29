@@ -3808,14 +3808,17 @@ test("the real IDE browses and edits object verbs and properties through the fix
     name: "Fixture object",
     owner: "#42",
     parent: "#7",
-    flags: { r: 1, w: true },
-    props: { label: { clear: 1, owner: "#8", permissions: "rw" }, title: { clear: 0 } }
+    flags: { r: " 1 ", w: true, wizard: "TRUE", player: 0 },
+    props: { label: { clear: 1, owner: "#8", permissions: "rw" }, title: null, " ": { clear: 1 } }
   }) + "\r\n");
   const summary = ide.getByRole("button", { name: "Collapse #12" });
-  await expect(summary).toContainText("Fixture object (#12) | Owner: #42 | Parent: #7 | Permissions: +rw");
+  await expect(summary).toContainText("Fixture object (#12) | Owner: #42 | Parent: #7 | Permissions: +rw+wiz");
   await expect(preview).toHaveCount(0);
   const label = ide.getByRole("button", { name: "label", exact: true });
   await expect(label).toBeVisible();
+  await expect(ide.getByRole("button", { name: "title", exact: true })).toBeVisible();
+  const listing = ide.locator("section").filter({ has: summary });
+  await expect(listing.getByRole("button")).toHaveCount(4);
   await expect(ide.getByText("clear", { exact: true })).toHaveCount(1);
   await expect(ide.getByText("#8", { exact: true })).toBeVisible();
   await expect(ide.getByText("rw", { exact: true })).toBeVisible();

@@ -276,7 +276,7 @@ test("editor IDE payload helpers normalize object browser payloads", () => {
   assert.deepEqual(normalizeObjectVerbsPayload([
     "#12",
     [
-      ["#12", "rxd", "look tell", [["this", "none", "this"]]],
+      ["#12", " rxd ", "look tell", [[" this", "none", "this "]]],
       ["#12", "", "", []]
     ]
   ]), {
@@ -312,8 +312,9 @@ test("editor IDE payload helpers normalize object browser payloads", () => {
     }]
   });
 
-  assert.deepEqual(sortByLabel([{ verbName: "zebra" }, { verbName: "Alpha beta" }]), [
-    { verbName: "Alpha beta" },
+  assert.deepEqual(sortByLabel([{ verbName: "zebra" }, { verbName: "ALPHA beta" }, { verbName: "alpha gamma" }]), [
+    { verbName: "ALPHA beta" },
+    { verbName: "alpha gamma" },
     { verbName: "zebra" }
   ]);
 });
@@ -341,7 +342,7 @@ test("editor IDE payload helpers normalize property browser payloads", () => {
     parent: "#1",
     flags: { r: 1, w: true, wizard: "true" },
     props: {
-      name: { clear: 1, owner: "#2", permissions: "r" }
+      name: { clear: 1, owner: " #2 ", permissions: " r " }
     }
   }), {
     objectId: "#12",
@@ -354,21 +355,24 @@ test("editor IDE payload helpers normalize property browser payloads", () => {
     }
   });
 
-  assert.deepEqual(sortByPropertyLabel([{ propertyName: "zeta" }, { propertyName: "Alpha beta" }]), [
-    { propertyName: "Alpha beta" },
+  assert.deepEqual(sortByPropertyLabel([{ propertyName: "zeta" }, { propertyName: "ALPHA" }, { propertyName: "alpha" }]), [
+    { propertyName: "ALPHA" },
+    { propertyName: "alpha" },
     { propertyName: "zeta" }
   ]);
   assert.equal(formatObjectPermissions({ r: 1, w: true, f: false, wiz: true, prog: "true" }), "+rw+wiz+prog");
 });
 
 test("IDE browsers tolerate incomplete listings without losing usable metadata", () => {
-  for (const payload of [null, "unavailable", [null, []], { id: " " }]) {
+  for (const payload of [null, "unavailable", ["#27"], [null, []], { id: " " }]) {
     assert.equal(normalizeObjectVerbsPayload(payload), null);
     assert.equal(normalizeObjectPropertiesPayload(payload), null);
   }
   assert.deepEqual(normalizeObjectVerbsPayload([" #27 ", null]), { objectId: "#27", rows: [] });
   assert.deepEqual(normalizeObjectPropertiesPayload([" #27 ", null]), { objectId: "#27", rows: [], objectMeta: null });
-  assert.deepEqual(normalizeObjectVerbsPayload({ id: " #27 ", verbs: "unavailable" }), { objectId: "#27", rows: [] });
+  for (const verbs of [undefined, null, "unavailable"]) {
+    assert.deepEqual(normalizeObjectVerbsPayload({ id: " #27 ", verbs }), { objectId: "#27", rows: [] });
+  }
   assert.deepEqual(normalizeObjectVerbsPayload({
     id: " #27 ",
     verbs: {
@@ -399,8 +403,31 @@ test("IDE browsers tolerate incomplete listings without losing usable metadata",
     objectId: "#27", rows: [],
     objectMeta: { name: "Example", owner: "#8", parent: "#6", flags: {} }
   });
-  assert.equal(formatObjectPermissions({ r: "1", f: true, wizard: "TRUE", programmer: 1, player: "true" }), "+rf+wiz+prog+player");
-  assert.equal(formatObjectPermissions({ r: "0", f: false, wiz: "no", prog: false }), "");
+  assert.deepEqual(normalizeObjectVerbsPayload(["#27", [["#27", null, " bare "], ["#27", "rx"], null]]), {
+    objectId: "#27",
+    rows: [{ verbName: "bare", permissions: "", argumentsText: "", owner: "", lastUpdated: "" }]
+  });
+  assert.deepEqual(normalizeObjectVerbsPayload({ id: "#27", verbs: { bare: { name: "bare" }, unnamed: {} } }), {
+    objectId: "#27",
+    rows: [{ verbName: "bare", argumentsText: "", owner: "", permissions: "", lastUpdated: "" }]
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload({ id: "#27", props: { bare: null, "": {}, " ": {}, label: { clear: "0" } } }), {
+    objectId: "#27",
+    rows: [
+      { propertyName: "bare", clear: false, owner: "", permissions: "" },
+      { propertyName: "label", clear: false, owner: "", permissions: "" }
+    ],
+    objectMeta: { name: "", owner: "", parent: "", flags: {} }
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload(["#27", [[], null, ["#27"], ["#27", "  ", " Label "]]]), {
+    objectId: "#27",
+    rows: [{ propertyName: "Label", clear: false, owner: "", permissions: "" }],
+    objectMeta: null
+  });
+  assert.equal(formatObjectPermissions({ r: " 1 ", f: true, wizard: "TRUE", programmer: 1, player: "true" }), "+rf+wiz+prog+player");
+  for (const flags of [null, undefined, "unknown", { r: "0", f: false, wiz: "no", prog: false }]) {
+    assert.equal(formatObjectPermissions(flags), "");
+  }
 });
 
 test("editor IDE reducer covers panel, document, object, and property state branches", () => {
