@@ -3282,18 +3282,55 @@ test("the real IDE toolbar switches tab orientation and hides disabled Scratch c
   await page.goto("/editor/ide/?scratch=off");
   const horizontal = page.getByRole("button", { name: "Horizontal tabs (top)" });
   const vertical = page.getByRole("button", { name: "Vertical tabs (left)" });
+  const color = (token) => page.locator("html").evaluate((element, variable) => {
+    const channels = window.getComputedStyle(element).getPropertyValue(variable).trim().split(/\s+/);
+    return "rgb(" + channels.join(", ") + ")";
+  }, token);
+  const expectOrientation = async (selected, other) => {
+    await page.mouse.move(1, 200);
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await expect(selected).toHaveCSS("background-color", await color("--bg-surface"));
+    await expect(selected).toHaveCSS("color", await color("--ink"));
+    await expect(other).toHaveAttribute("aria-pressed", "false");
+    await expect(other).toHaveCSS("color", await color("--ink-muted"));
+  };
   await vertical.click();
-  await expect(vertical).toHaveAttribute("aria-pressed", "true");
-  await expect(horizontal).toHaveAttribute("aria-pressed", "false");
+  await expectOrientation(vertical, horizontal);
   await horizontal.click();
-  await expect(horizontal).toHaveAttribute("aria-pressed", "true");
-  await expect(vertical).toHaveAttribute("aria-pressed", "false");
+  await expectOrientation(horizontal, vertical);
+
+  const beforeTheme = page.getByRole("button", { name: "Switch to light mode" });
+  await expect(beforeTheme).toHaveAttribute("title", "Switch to light mode");
+  await expect(beforeTheme).toHaveText("☀");
+  await beforeTheme.click();
+  const afterTheme = page.getByRole("button", { name: "Switch to dark mode" });
+  await expect(afterTheme).toHaveAttribute("title", "Switch to dark mode");
+  await expect(afterTheme).toHaveText("🌙");
+
+  const wrapOff = page.getByRole("button", { name: "Enable word wrap" });
+  await expect(wrapOff).toHaveAttribute("title", "Enable word wrap for all tabs (Ctrl Shift L)");
+  await expect(wrapOff).toHaveText("→");
+  await expect(wrapOff).toHaveCSS("border-top-color", await color("--line-subtle"));
+  await wrapOff.click();
+  const wrapOn = page.getByRole("button", { name: "Disable word wrap" });
+  await expect(wrapOn).toHaveAttribute("title", "Disable word wrap for all tabs (Ctrl Shift L)");
+  await expect(wrapOn).toHaveText("↩");
+  await expect(wrapOn).toHaveCSS("border-top-color", await color("--brand-500"));
   await expect(page.getByRole("button", { name: "Add Scratch", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "View Scratch", exact: true })).toHaveCount(0);
 
   await page.goto("/editor/ide/");
   await expect(page.getByRole("button", { name: "Add Scratch", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "View Scratch", exact: true })).toBeVisible();
+
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => { window.open("/editor/ide/"); });
+  const empty = await popup;
+  await expect(empty.getByRole("tab")).toHaveCount(0);
+  await empty.getByRole("button", { name: "Close", exact: true }).click().catch((error) => {
+    if (!empty.isClosed()) throw error; // Firefox can close before it acknowledges the click.
+  });
+  await expect.poll(() => empty.isClosed()).toBe(true);
 });
 
 test("the real IDE adds a blank Scratch tab and explicitly requests the saved Scratchpad", async ({ page }) => {
@@ -3308,6 +3345,15 @@ test("the real IDE adds a blank Scratch tab and explicitly requests the saved Sc
   const ide = await opened;
   const original = ide.getByRole("tab", { name: /scratch toolbar fixture/i });
   await expect(original).toHaveAttribute("aria-selected", "true");
+  const expectSaveStatus = async (saved) => {
+    const status = ide.getByText(saved ? "Saved" : "Unsaved", { exact: true });
+    const color = saved ? "rgb(16, 185, 129)" : "rgb(245, 158, 11)";
+    await expect(status).toHaveCSS("color", color);
+    const dot = status.locator("span");
+    await expect(dot).toBeVisible();
+    await expect(dot).toHaveCSS("background-color", color);
+  };
+  await expectSaveStatus(true);
 
   await ide.getByRole("button", { name: "Add Scratch", exact: true }).click();
   const scratch = ide.getByRole("tab", { name: /Temporary Scratch Pad/ });
@@ -3319,10 +3365,12 @@ test("the real IDE adds a blank Scratch tab and explicitly requests the saved Sc
   await scratchEditor.evaluate((element) => element.env.editor.focus());
   await ide.keyboard.insertText("toolbar scratch fixture");
   await expect.poll(() => scratchEditor.evaluate((element) => element.env.editor.getValue())).toBe("toolbar scratch fixture");
+  await expectSaveStatus(false);
   expect(await commands()).toEqual([]);
   await ide.getByRole("button", { name: "Save", exact: true }).click();
   const saved = ["@scratch Temporary Scratch Pad", "toolbar scratch fixture\n."];
   await expect.poll(commands).toEqual(saved);
+  await expectSaveStatus(true);
 
   await ide.getByRole("button", { name: "Add Scratch", exact: true }).click();
   await expect(scratch).toHaveCount(2);
@@ -3682,7 +3730,16 @@ test("the real IDE can discard and reopen a property editor while preserving a d
   await keep.click();
   await expect.poll(editorText).toBe("return 2;");
   await ide.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(commands).toEqual(["@program #12:keep", "return 2;\n."]);
+  const saved = ["@program #12:keep", "return 2;\n."];
+  await expect.poll(commands).toEqual(saved);
+
+  await socketFeed(page, "#$# edit name: No upload fixture upload: @set-note-text none\r\nlocal draft\r\n.\r\n");
+  const local = ide.getByRole("tab", { name: /No upload fixture/ });
+  await expect(local).toHaveAttribute("aria-selected", "true");
+  await expect.poll(editorText).toBe("local draft");
+  await expect(ide.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await ide.keyboard.press("Control+s");
+  expect(await commands()).toEqual(saved);
 });
 
 test("the real IDE browses and edits object verbs and properties through the fixture transport", async ({ page }) => {
