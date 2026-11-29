@@ -371,6 +371,52 @@ test("child navigation redocks, malformed readiness cannot steal history, and lo
   }
 });
 
+test("companion Find waits for the opener index and abandons a jump on redock", { timeout: 4000 }, async (t) => {
+  const { manager, doc, popup, send, feed } = await companion(t);
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  await feed("main needle\n[-][Team-Chat] first needle\n[-][Team-Chat] second needle\n");
+  manager.popout.open();
+  send("output-popout-ready");
+  doc.querySelector("#lineBuffer").focus();
+  const find = popup.document.querySelector("#button-output-find");
+  const query = popup.document.querySelector("#output-find-query");
+  const count = popup.document.querySelector("#output-find-count");
+  const form = query.form;
+  query.value = "needle";
+  const counted = new Promise((resolve) => {
+    const observer = new popup.MutationObserver(() => {
+      if (count.textContent !== "1 of 2") return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(count, { childList: true });
+    t.after(() => observer.disconnect());
+  });
+  find.click();
+  await counted;
+  const settle = () => form.dispatchEvent(new popup.Event("submit", { cancelable: true }));
+  let index = Promise.withResolvers();
+  const whenIndexed = t.mock.method(manager, "whenIndexed", () => index.promise);
+  settle();
+  assert.equal(whenIndexed.mock.callCount(), 1);
+  assert.equal(manager.views.secondary.highlight, null);
+  assert.equal(manager.activePanel, "main");
+  index.resolve();
+  await Promise.resolve();
+  assert.equal(manager.activePanel, "secondary");
+  assert.equal(count.textContent, "2 of 2");
+  assert.equal(manager.views.secondary.highlight?.id, manager.history.next - 1);
+
+  index = Promise.withResolvers();
+  settle();
+  assert.equal(whenIndexed.mock.callCount(), 2);
+  manager.popout.redock({ focus: false });
+  const highlight = manager.views.secondary.highlight;
+  index.resolve();
+  await Promise.resolve();
+  assert.ok(manager.views.secondary.highlight === highlight, "a retired Find request must not overwrite the docked highlight");
+});
+
 test("a paused wrapped row keeps its anchor when the new host measures it shorter", async (t) => {
   const { manager, send, feed } = await companion(t);
   manager.updateSettings({ open: true, selected: ["team-chat"] });

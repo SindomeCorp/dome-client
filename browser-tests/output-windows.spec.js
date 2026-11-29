@@ -1128,6 +1128,59 @@ test("companion Find, filters, themes, media, pruning and clearing use the share
   await popup.close();
 });
 
+test("real companion Find tracks new output and resets after Clear Buffer", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.addInitScript(() => {
+    window.localStorage.setItem("dc-output-windows", JSON.stringify({ version: 1, open: true, selected: ["team-chat"] }));
+  });
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.evaluate(() => { window.gameName = "Companion Fixture"; });
+  const feed = (text) => page.request.post("/fixture/data", { data: { text } });
+  await feed("main needle\r\n[-][Team-Chat] first needle\r\n[-][Team-Chat] second needle\r\n");
+  await expect(page.locator("#secondaryBuffer")).toContainText("second needle");
+  const popup = await popOut(page);
+  await expect(popup).toHaveTitle("Secondary Output — Companion Fixture");
+  const output = popup.locator("#secondaryBuffer");
+  const count = popup.locator("#output-find-count");
+  const form = popup.getByRole("search", { name: "Find in output" });
+  await popup.getByRole("button", { name: "Find", exact: true }).click();
+  const query = form.getByRole("searchbox", { name: "Find" });
+  await query.fill("needle");
+  await expect(count).toHaveText("1 of 2");
+  await expect(output.locator("mark")).toHaveText("needle");
+  await feed("another main needle\r\n[-][Team-Chat] third needle\r\n");
+  await expect(count).toHaveText("1 of 3");
+  await query.press("Shift+F3");
+  await expect(count).toHaveText("3 of 3");
+  await expect(output.getByRole("listitem").filter({ hasText: "third needle" }).locator("mark")).toHaveText("needle");
+
+  // The opener still exports the unified log while the window is detached.
+  await page.bringToFront();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save session log" }).click();
+  let html = "";
+  for await (const part of await (await downloading).createReadStream()) html += part;
+  expect(html).toMatch(/main needle[\s\S]+first needle[\s\S]+second needle[\s\S]+another main needle[\s\S]+third needle/);
+  await expect(popup.locator("#output-popout-status")).toHaveText("Log saved.");
+
+  await page.locator("#button-clear-buffer").click();
+  await expect(count).toHaveText("No matches");
+  await expect(query).toHaveValue("needle");
+  await expect(output.locator("mark")).toHaveCount(0);
+  await feed("new main needle\r\n[-][Team-Chat] replacement needle\r\n");
+  await expect(count).toHaveText("1 of 1");
+  await query.press("Enter");
+  await expect(output.getByRole("listitem").filter({ hasText: "replacement needle" }).locator("mark")).toHaveText("needle");
+  await redockCompanion(popup);
+  await expect(page.locator("#secondaryBuffer")).toContainText("replacement needle");
+
+  await page.evaluate(() => { window.gameName = ""; });
+  await expect(await popOut(page)).toHaveTitle("Secondary Output — Webclient");
+});
+
 test("Find highlights only the matching text across styled output spans", async ({ page }) => {
   await page.evaluate(() => window.outputTest.feed(
     "first \u001b[32mstyled prefix\u001b[0m https://example.invalid/sample.png before \u001b[31mneedle\u001b[34mwork\u001b[0m after\n" +
