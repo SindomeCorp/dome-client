@@ -3615,6 +3615,12 @@ test("the real IDE can discard and reopen a property editor while preserving a d
   const keep = ide.getByRole("tab", { name: /Keep fixture/ });
   const property = ide.getByRole("tab", { name: /Property fixture/ });
   const dirtyIndicator = (tab) => tab.locator("span[aria-hidden=true]");
+  await expect(dirtyIndicator(keep)).toBeVisible();
+  const borderColor = (token) => ide.locator("html").evaluate((element, variable) => {
+    const channels = window.getComputedStyle(element).getPropertyValue(variable).trim().split(/\s+/);
+    return "rgb(" + channels.join(", ") + ")";
+  }, token);
+  await expect(keep).toHaveCSS("border-top-color", await borderColor("--line-strong"));
   const cleanColor = await dirtyIndicator(keep).evaluate((element) => window.getComputedStyle(element).backgroundColor);
   await expect(keep).toHaveAttribute("tabindex", "0");
   await expect(keep.locator("span:not([aria-hidden])")).toHaveText("Keep fixture");
@@ -3630,6 +3636,7 @@ test("the real IDE can discard and reopen a property editor while preserving a d
   await expect(property).toHaveCSS("border-bottom-width", "1px");
   await expect(keep).toHaveAttribute("aria-selected", "false");
   await expect(keep).toHaveAttribute("tabindex", "-1");
+  await expect(keep).toHaveCSS("border-top-color", await borderColor("--line-subtle"));
   await expect(keep).toHaveAccessibleName(/Keep fixture \*/);
   await expect(dirtyIndicator(keep)).toBeVisible();
   await expect(dirtyIndicator(keep)).not.toHaveCSS("background-color", cleanColor);
@@ -5183,7 +5190,9 @@ test("the real IDE restores theme and tab layout after reopening", async ({ page
     await expect(tablist).toHaveCSS(vertical ? "overflow-y" : "overflow-x", "auto");
     await expect(tablist).toHaveCSS(vertical ? "border-right-width" : "border-bottom-width", "1px");
     await expect(tablist).toHaveCSS(vertical ? "border-bottom-width" : "border-right-width", "0px");
-    await expect(tablist.locator(":scope > div")).toHaveCSS("flex-direction", vertical ? "column" : "row");
+    const tabs = tablist.locator(":scope > div");
+    await expect(tabs).toHaveCSS("flex-direction", vertical ? "column" : "row");
+    if (!vertical) await expect(tabs).toHaveCSS("align-items", /^(?:flex|flow)-end$/);
     const title = tablist.getByRole("tab", { name: /Appearance/ }).locator("span:not([aria-hidden])");
     await expect(title).toHaveCSS("text-overflow", "ellipsis");
     await expect(title).toHaveCSS("max-width", vertical ? "none" : "256px");
