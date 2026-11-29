@@ -49,6 +49,7 @@ All notable changes to this project will be documented in this file.
 - Close selected-output context menus when part of their selection is removed from scrollback.
 - Preserve output context-menu underlines when closing Find or moving to another match.
 - Keep errors from a discarded output selection from appearing after selecting different text.
+- Save the full value entered in a numeric Options field, including scientific notation, so a scrollback limit such as `1e2` keeps 100 lines.
 
 ## 2026-11-27
 

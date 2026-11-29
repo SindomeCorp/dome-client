@@ -12,9 +12,7 @@ function readOptionInputValue(input) {
     fieldValue = fieldValue.trim();
     if (!fieldValue.startsWith("#")) fieldValue = `#${fieldValue}`;
   }
-  if (input.getAttribute("type") == "number") {
-    fieldValue = fieldValue.indexOf(".") != -1 ? parseFloat(fieldValue) : parseInt(fieldValue);
-  }
+  if (input.type === "number") return input.valueAsNumber;
   return fieldValue;
 }
 

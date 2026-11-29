@@ -541,6 +541,68 @@ test("the real Options export reports a failed download and releases the abandon
   expect(errors).toEqual([]);
 });
 
+test("real Options saves the full number entered for the scrollback limit", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.request.post("/fixture/data", { data: { text: "first retained\r\nsecond retained\r\nthird retained\r\n" } });
+  const output = page.locator("#lineBuffer [data-output-id]").filter({ hasText: /^(first|second|third) retained$/ });
+  const retained = ["first retained", "second retained", "third retained"];
+  await expect(output).toHaveText(retained);
+  const options = page.locator("#button-client-options");
+  const close = page.locator("#button-client-options-close");
+  await options.click();
+  const limit = page.locator("#buffer-option input");
+  await limit.fill("1e2");
+  await limit.press("Tab");
+  await close.click();
+  await options.click();
+  await expect(limit).toHaveValue("100");
+  await expect(output).toHaveText(retained);
+
+  await limit.fill("");
+  await limit.press("Tab");
+  await close.click();
+  await options.click();
+  await expect(limit).toHaveValue("100");
+  await expect(output).toHaveText(retained);
+
+  await page.reload();
+  await options.click();
+  await expect(limit).toHaveValue("100");
+});
+
+test("real Options keeps the hex field, picker and input color synchronized", async ({ page }) => {
+  await page.goto("/?entry=real");
+  const options = page.locator("#button-client-options");
+  await options.click();
+  await page.getByRole("tab", { name: "Presentation", exact: true }).click();
+  const hex = page.getByLabel("Input Font Color hex", { exact: true });
+  const picker = page.getByLabel("Input Font Color picker", { exact: true });
+  const input = page.locator("#inputBuffer");
+  await hex.fill("7b9ae1");
+  await hex.press("Tab");
+  await expect(hex).toHaveValue("#7B9AE1");
+  await expect(picker).toHaveValue("#7b9ae1");
+  await expect(input).toHaveCSS("color", "rgb(123, 154, 225)");
+
+  await picker.fill("#e1927b");
+  await expect(hex).toHaveValue("#E1927B");
+  await expect(input).toHaveCSS("color", "rgb(225, 146, 123)");
+  await hex.fill("invalid");
+  await hex.press("Tab");
+  await expect(hex).toHaveValue("#E1927B");
+  await expect(picker).toHaveValue("#e1927b");
+  await expect(input).toHaveCSS("color", "rgb(225, 146, 123)");
+
+  await page.reload();
+  await options.click();
+  await page.getByRole("tab", { name: "Presentation", exact: true }).click();
+  await expect(hex).toHaveValue("#E1927B");
+  await expect(picker).toHaveValue("#e1927b");
+});
+
 test("secondary presentation supplied by a URL agrees with controls, exported preferences and later visits", async ({ page }) => {
   await page.evaluate(() => window.localStorage.clear());
   await page.goto("/?of=menlo&cl=acid&oz=14&sof=courier&scl=snow&soz=18");
