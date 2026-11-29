@@ -3612,11 +3612,36 @@ test("the real IDE can discard and reopen a property editor while preserving a d
   const editor = ide.locator(".ace_editor:visible");
   const editorText = () => editor.evaluate((element) => element.env.editor.getValue());
   await expect.poll(editorText).toBe("return 1;");
+  const keep = ide.getByRole("tab", { name: /Keep fixture/ });
+  const property = ide.getByRole("tab", { name: /Property fixture/ });
+  const dirtyIndicator = (tab) => tab.locator("span[aria-hidden=true]");
+  const cleanColor = await dirtyIndicator(keep).evaluate((element) => window.getComputedStyle(element).backgroundColor);
+  await expect(keep).toHaveAttribute("tabindex", "0");
+  await expect(keep.locator("span:not([aria-hidden])")).toHaveText("Keep fixture");
+  await expect(keep).toHaveCSS("border-bottom-width", "2px");
   await editor.evaluate((element) => element.env.editor.setValue("return 2;", -1));
 
   const openProperty = (buffer) => socketFeed(page,
     `#$# edit name: Property fixture upload: @set-note-text #12.preview\r\n${buffer}\r\n.\r\n`);
   await openProperty("original fixture property");
+  await expect.poll(editorText).toBe("original fixture property");
+  await expect(property).toHaveAttribute("aria-selected", "true");
+  await expect(property).toHaveAttribute("tabindex", "0");
+  await expect(property).toHaveCSS("border-bottom-width", "1px");
+  await expect(keep).toHaveAttribute("aria-selected", "false");
+  await expect(keep).toHaveAttribute("tabindex", "-1");
+  await expect(keep).toHaveAccessibleName(/Keep fixture \*/);
+  await expect(dirtyIndicator(keep)).toBeVisible();
+  await expect(dirtyIndicator(keep)).not.toHaveCSS("background-color", cleanColor);
+  await expect(dirtyIndicator(property)).toHaveCSS("background-color", cleanColor);
+  const dismissBackgroundClose = ide.waitForEvent("dialog");
+  const closeBackground = ide.getByRole("button", { name: "Close Keep fixture", exact: true }).click();
+  const backgroundDialog = await dismissBackgroundClose;
+  expect(backgroundDialog.message()).toContain("unsaved changes");
+  await backgroundDialog.dismiss();
+  await closeBackground;
+  await expect(property).toHaveAttribute("aria-selected", "true");
+  await expect(keep).toHaveAttribute("aria-selected", "false");
   await expect.poll(editorText).toBe("original fixture property");
   await editor.evaluate((element) => {
     const ace = element.env.editor;
@@ -3639,7 +3664,6 @@ test("the real IDE can discard and reopen a property editor while preserving a d
 
   await closeWith("accept");
   await expect(close).toHaveCount(0);
-  const keep = ide.getByRole("tab", { name: /Keep fixture/ });
   await expect(keep).toHaveAttribute("aria-selected", "true");
   await expect.poll(editorText).toBe("return 2;");
   expect(await ide.evaluate(() => window.closedPropertyEditor.destroyed)).toBe(true);
@@ -3672,7 +3696,9 @@ test("the real IDE browses and edits object verbs and properties through the fix
   const ide = await opened;
   const save = ide.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeVisible();
-  await ide.getByRole("tab", { name: "Object Browser" }).click();
+  const objectTab = ide.getByRole("tab", { name: "Object Browser" });
+  await objectTab.click();
+  await expect(objectTab.locator("span[aria-hidden=true]")).toHaveCount(0);
   await expect(ide.getByRole("heading", { name: "Object Browser" })).toBeVisible();
   await expect(save).toHaveCount(0);
   await ide.keyboard.press("Control+s");
@@ -5151,7 +5177,16 @@ test("the real IDE restores theme and tab layout after reopening", async ({ page
   };
   const expectAppearance = async (ide, dark, orientation) => {
     await expect(ide.locator("html")).toHaveClass(dark ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-    await expect(ide.getByRole("tablist")).toHaveAttribute("aria-orientation", orientation);
+    const tablist = ide.getByRole("tablist");
+    await expect(tablist).toHaveAttribute("aria-orientation", orientation);
+    const vertical = orientation === "vertical";
+    await expect(tablist).toHaveCSS(vertical ? "overflow-y" : "overflow-x", "auto");
+    await expect(tablist).toHaveCSS(vertical ? "border-right-width" : "border-bottom-width", "1px");
+    await expect(tablist).toHaveCSS(vertical ? "border-bottom-width" : "border-right-width", "0px");
+    await expect(tablist.locator(":scope > div")).toHaveCSS("flex-direction", vertical ? "column" : "row");
+    const title = tablist.getByRole("tab", { name: /Appearance/ }).locator("span:not([aria-hidden])");
+    await expect(title).toHaveCSS("text-overflow", "ellipsis");
+    await expect(title).toHaveCSS("max-width", vertical ? "none" : "256px");
     const activeOrientation = orientation === "vertical" ? "Vertical tabs (left)" : "Horizontal tabs (top)";
     await expect(ide.getByRole("button", { name: activeOrientation })).toHaveAttribute("aria-pressed", "true");
   };
