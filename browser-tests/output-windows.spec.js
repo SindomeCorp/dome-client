@@ -1563,6 +1563,34 @@ test("main Find locates popped-out output and reload closes the companion withou
   await expect(page.locator("#button-output-split")).toHaveText("CLOSE SPLIT");
 });
 
+test("real client reload restores the saved split docked after closing its companion", async ({ page, context }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.locator("#button-output-split").click();
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Output Windows", exact: true }).click();
+  await page.getByRole("tab", { name: /^Player Filters/ }).click();
+  await page.getByLabel("Grid Output", { exact: true }).check();
+  await page.getByLabel("Output layout", { exact: true }).selectOption("left");
+  await page.locator("#button-client-options-close").click();
+  const feed = (text) => page.request.post("/fixture/data", { data: { text: "[g] " + text + "\r\n" } });
+  const popup = await popOut(page);
+  await feed("before reload");
+  await expect(popup.locator("#secondaryBuffer")).toContainText("before reload");
+
+  const connected = await connections();
+  await page.reload();
+  await expect.poll(connections).toBeGreaterThan(connected);
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await expect(page.locator("#button-output-split")).toHaveText("CLOSE SPLIT");
+  await expect(page.locator("#output-workspace")).toHaveAttribute("data-position", "left");
+  await feed("after reload");
+  await expect(page.locator("#secondaryBuffer")).toContainText("after reload");
+  expect(context.pages()).toEqual([page]);
+});
+
 test("blocked pop-outs retain the split and native app bridges hide the launch control", async ({ page }) => {
   await page.evaluate(() => {
     window.outputTest.manager.updateSettings({ open: true });

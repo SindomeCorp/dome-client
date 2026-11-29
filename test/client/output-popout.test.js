@@ -27,6 +27,7 @@ async function companion(t, options) {
 test("pop-out transfers the existing index/state without history iteration or new routing and redocks idempotently", async (t) => {
   const app = await companion(t);
   const { manager, feed, popup, send, doc, win, client } = app;
+  client.preferences.secondaryColorSet = "snow";
   manager.updateSettings({ open: true, position: "left", selected: ["team-chat"] });
   await feed(Array.from({ length: 500 }, (_, i) => "[-][Team-Chat] row " + i).join("\n") + "\n");
   manager.views.secondary.jump(25, { start: 0, length: 3 });
@@ -66,24 +67,52 @@ test("pop-out transfers the existing index/state without history iteration or ne
   assert.equal(manager.views.secondary.anchor.id, 25);
   assert.equal(manager.views.secondary.highlight.length, 3);
   assert.equal(manager.views.secondary.win, popup);
+  assert.ok(manager.views.secondary.element.classList.contains("colorset-snow"));
   assert.equal(doc.querySelector("#button-output-split").textContent, "REDOCK");
   assert.equal(manager.settings.version, 1);
   let focused = 0;
   popup.focus = () => focused++;
   manager.popout.open();
   assert.equal(focused, 1);
-  manager.popout.redock({ focus: false });
+  const pause = popup.document.querySelector("[data-output-pause]");
+  const redock = popup.document.querySelector("#button-output-redock");
+  const configure = t.mock.method(manager, "configure", () => {});
+  for (const button of popup.document.querySelectorAll("[data-output-configure], #button-output-configure")) {
+    button.click();
+  }
+  assert.equal(configure.mock.callCount(), 2);
+  pause.click();
+  assert.equal(manager.views.secondary.paused, false);
+  const alreadyHandled = new popup.KeyboardEvent("keydown", { key: "Pause", cancelable: true, bubbles: true });
+  alreadyHandled.preventDefault();
+  pause.dispatchEvent(alreadyHandled);
+  assert.equal(manager.views.secondary.paused, false);
+  const shortcut = new popup.KeyboardEvent("keydown", { key: "Pause", cancelable: true, bubbles: true });
+  pause.dispatchEvent(shortcut);
+  assert.equal(shortcut.defaultPrevented, true);
+  assert.equal(manager.views.secondary.paused, true);
+
+  const close = t.mock.method(popup, "close");
+  redock.click();
+  assert.equal(popup.closed, true, "the companion Redock button closes its window");
   manager.popout.redock();
   assert.ok(clearInterval.mock.calls.some(({ arguments: args }) => args[0] === healthPoll.result));
-  assert.equal(parentFocus.mock.callCount(), 0, "passive or repeated redock does not refocus the opener");
-  assert.equal(inputFocus.mock.callCount(), 0);
+  assert.equal(parentFocus.mock.callCount(), 1, "only explicit redock refocuses the opener");
+  assert.equal(inputFocus.mock.callCount(), 1);
+  assert.equal(close.mock.callCount(), 1);
   assert.equal(popup.closed, true);
   assert.equal(manager.views.secondary.index, index);
   assert.equal(manager.views.secondary.win, app.win);
   assert.equal(manager.settings.position, "left");
-  popup.document.querySelector("[data-output-pause]").click();
-  popup.document.dispatchEvent(new popup.KeyboardEvent("keydown", { key: "Pause" }));
-  assert.equal(manager.views.secondary.paused, true, "retired companion controls no longer affect the session");
+
+  pause.click();
+  assert.equal(manager.views.secondary.paused, true, "retired companion button cannot pause the current view");
+  const retiredShortcut = new popup.KeyboardEvent("keydown", { key: "Pause", cancelable: true, bubbles: true });
+  pause.dispatchEvent(retiredShortcut);
+  assert.equal(retiredShortcut.defaultPrevented, false);
+  assert.equal(manager.views.secondary.paused, true);
+  popup.document.querySelector("[data-output-configure]").click();
+  assert.equal(configure.mock.callCount(), 2);
   popup.document.querySelector("#button-output-find").click();
   assert.equal(popup.document.querySelector("#output-find").classList.contains("hide"), true);
 });
@@ -170,6 +199,14 @@ test("redocking releases the companion measurements, pending frame and hold", as
   assert.ok(row);
   const rowObserver = observers.find((observer) => observer.observed.has(row));
   const scrollObserver = observers.find((observer) => observer.observed.has(retired.element));
+  const header = popup.document.querySelector("header");
+  const headerObserver = observers.find((observer) => observer.observed.has(header));
+  const workspace = popup.document.querySelector("#output-workspace");
+  assert.ok(headerObserver);
+  assert.equal(workspace.style.getPropertyValue("--secondary-header-height"), "32px");
+  t.mock.method(header, "getBoundingClientRect", () => ({ height: 64 }));
+  headerObserver.notify();
+  assert.equal(workspace.style.getPropertyValue("--secondary-header-height"), "64px");
   assert.ok(rowObserver);
   assert.ok(scrollObserver);
   flushFrame(retired);
@@ -201,7 +238,7 @@ test("redocking releases the companion measurements, pending frame and hold", as
   manager.popout.redock({ focus: false });
   assert.ok(cancelFrame.mock.calls.some(({ arguments: args }) => args[0] === frame));
   assert.ok(clearTimer.mock.calls.some(({ arguments: args }) => args[0] === longPress));
-  for (const observer of [rowObserver, scrollObserver]) {
+  for (const observer of [rowObserver, scrollObserver, headerObserver]) {
     assert.ok(observer.disconnected);
     assert.equal(observer.observed.size, 0);
   }
@@ -325,6 +362,7 @@ test("readiness timeout, stale handshakes and child unload safely retain seconda
 
 test("parent pagehide closes its companion, while beforeunload and reconnect preserve it", async (t) => {
   const { manager, client, win, popup, send, feed } = await companion(t);
+  const companionMarkup = popup.document.documentElement.outerHTML;
   manager.updateSettings({ open: true, selected: ["team-chat"] });
   await feed("[-][Team-Chat] retained\n");
   manager.popout.open(); send("output-popout-ready");
@@ -332,11 +370,35 @@ test("parent pagehide closes its companion, while beforeunload and reconnect pre
   client.resetOutputStream();
   assert.equal(popup.closed, false);
   assert.equal(manager.popout.isDetached(), true);
-  win.dispatchEvent(new win.Event("pagehide"));
+  const focus = t.mock.method(win, "focus");
+  const layout = t.mock.method(manager, "applyLayout");
+  win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
+  assert.equal(layout.mock.callCount(), 0, "shutdown must not repaint the closing page");
+  assert.equal(focus.mock.callCount(), 0);
   assert.equal(popup.closed, true);
   assert.equal(manager.views.secondary.win, win, "shutdown releases the child renderer and document");
+  win.dispatchEvent(new win.PageTransitionEvent("pageshow"));
+  assert.equal(layout.mock.callCount(), 0);
   win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
+  assert.equal(layout.mock.callCount(), 1);
   assert.equal(manager.popout.isDetached(), false);
+  manager.views.secondary.render();
+  assert.match(manager.views.secondary.element.textContent, /retained/);
+
+  const reopened = new JSDOM(companionMarkup, { url: popup.location.href, pretendToBeVisual: true }).window;
+  t.after(() => reopened.close());
+  const open = t.mock.method(win, "open", () => reopened);
+  manager.popout.open();
+  const [url] = open.mock.calls[0].arguments;
+  const instance = new URLSearchParams(new URL(url, win.location.href).hash.slice(1)).get("instance");
+  win.dispatchEvent(new win.MessageEvent("message", {
+    source: reopened, origin: win.location.origin, data: { type: "output-popout-ready", instance }
+  }));
+  assert.equal(manager.popout.isDetached(), true);
+  reopened.document.querySelector("#button-output-redock").click();
+  assert.equal(manager.popout.isDetached(), false);
+  assert.equal(layout.mock.callCount(), 3, "a restored page lays out both pop-out and redock");
+  assert.equal(focus.mock.callCount(), 1);
 });
 
 test("child navigation redocks, malformed readiness cannot steal history, and load failures fall back safely", async (t) => {
