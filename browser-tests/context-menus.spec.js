@@ -1140,6 +1140,19 @@ test("selection context menus include each edge and keep adjacent points native"
   await page.keyboard.press("Shift+F10");
   await menu.getByRole("menuitem", { name: "Copy selected text" }).click();
   await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("selected words");
+
+  const second = page.locator("#lineBuffer [data-output-id]").filter({ hasText: /^below$/ });
+  await second.evaluate((element) => {
+    const first = element.previousElementSibling.firstChild;
+    document.getSelection().setBaseAndExtent(element.firstChild, 2, first, 7);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await expect.poll(async () => {
+    await rightText(page, second, 1);
+    return menu.count();
+  }).toBe(1);
+  await menu.getByRole("menuitem", { name: "Copy selected text" }).click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("selected words after\nbe");
 });
 
 for (const mode of ["complete old snapshot", "pruned old snapshot"]) {
