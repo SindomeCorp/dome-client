@@ -1870,7 +1870,41 @@ test("companion copies unmounted history and updates while main is in the backgr
     await manager.idle();
   });
   await expect(popup.locator("#secondaryBuffer")).toContainText("background main arrival");
-  await popup.close();
+
+  await popup.evaluate(() => {
+    const opener = window.opener;
+    const manager = opener.outputTest.manager;
+    const view = manager.views.secondary;
+    view.setPaused(true);
+    view.element.focus();
+    const tail = view.mounted.get(2001).firstChild;
+    document.getSelection().setBaseAndExtent(tail, 2, tail, 8);
+    view.element.scrollTop = 0;
+    view.onScroll();
+    view.render();
+    document.getSelection().setBaseAndExtent(tail, 8, view.mounted.get(1).firstChild, 3);
+    const snapshot = manager.snapshot.bind(manager);
+    manager.snapshot = async (signal, ...bounds) => {
+      const gate = Promise.withResolvers();
+      opener.pendingCompanionCopy = { signal, release: gate.resolve };
+      await gate.promise;
+      return snapshot(signal, ...bounds);
+    };
+  });
+  await popup.keyboard.press("Control+c");
+  await expect.poll(() => page.evaluate(() => window.pendingCompanionCopy?.signal.aborted)).toBe(false);
+  // Activate Redock without a pointer-down that would clear the native selection first.
+  await popup.locator("#button-output-redock").evaluate((button) => button.click()).catch((error) => {
+    if (!popup.isClosed()) throw error;
+  });
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  expect(await page.evaluate(() => {
+    const pending = window.pendingCompanionCopy;
+    pending.release();
+    return pending.signal.aborted;
+  })).toBe(true);
+  await page.getByRole("button", { name: "Resume secondary scrolling" }).click();
+  await expect(page.locator("#secondaryBuffer")).toContainText("background main arrival");
 });
 
 test("refreshing the companion redocks it and closing secondary entirely still confirms and merges", async ({ page }) => {

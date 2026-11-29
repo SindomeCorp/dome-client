@@ -1103,7 +1103,23 @@ test("prepared selections include only their pane and split closure releases the
   copy.clipboardData = { setData(_type, text) { copied = text; } };
   doc.body.dispatchEvent(copy);
   assert.equal(copied, Array.from({ length: 1000 }, (_, i) => "main " + i).join("\n"));
+
+  const snapshot = Promise.withResolvers();
+  let pendingSignal;
+  t.mock.method(manager, "snapshot", (signal) => {
+    pendingSignal = signal;
+    return snapshot.promise;
+  });
+  doc.getSelection().setBaseAndExtent(view.mounted.get(1).firstChild, 1, tail, 8);
+  const pending = new win.Event("copy", { bubbles: true, cancelable: true });
+  doc.body.dispatchEvent(pending);
+  assert.equal(pending.defaultPrevented, true);
+  assert.equal(pendingSignal.aborted, false);
+  manager.updateSettings({ secondarySize: 40 });
+  assert.equal(pendingSignal.aborted, false, "resizing must preserve the pending Copy");
   manager.updateSettings({ open: false });
+  assert.equal(pendingSignal.aborted, true, "closing the split must cancel the old routing snapshot");
+  snapshot.reject(new Error("output route changed"));
   await manager.idle();
   const after = new win.Event("copy", { bubbles: true, cancelable: true });
   after.clipboardData = { setData() { assert.fail("a selection invalidated by closing the split must not be reused"); } };
