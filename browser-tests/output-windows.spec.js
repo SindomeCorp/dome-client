@@ -943,6 +943,51 @@ test("detached Pause toggles only secondary scrolling and honors prevented short
   await expect(announcement).not.toHaveText(selectionCleared);
 });
 
+test("real companion redock requests input focus only when the user chooses Redock", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.addInitScript(() => {
+    window.localStorage.setItem("dc-output-windows", JSON.stringify({ version: 1, open: true, selected: ["team-chat"] }));
+  });
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.request.post("/fixture/data", { data: { text: "[-][Team-Chat] retained on redock\r\n" } });
+  const output = page.locator("#secondaryBuffer");
+  const options = page.locator("#button-client-options");
+  const input = page.locator("#inputBuffer");
+  await expect(output).toContainText("retained on redock");
+
+  const focusRequests = await observeWindowFocusRequests(page);
+  await input.evaluate((element) => {
+    const focus = element.focus.bind(element);
+    element.redockFocusRequests = 0;
+    element.focus = (options) => {
+      if (options?.preventScroll) element.redockFocusRequests++;
+      focus(options);
+    };
+  });
+  const inputFocusRequests = () => input.evaluate((element) => element.redockFocusRequests);
+  let companion = await popOut(page);
+  await expect(companion.locator("#secondaryBuffer")).toContainText("retained on redock");
+  await page.bringToFront();
+  await options.focus();
+  await expect(options).toBeFocused();
+  await companion.evaluate(() => window.close());
+  await expect.poll(() => companion.isClosed()).toBe(true);
+  await expect(output).toBeVisible();
+  await expect(options).toBeFocused();
+  expect(await focusRequests()).toBe(0);
+  expect(await inputFocusRequests()).toBe(0);
+
+  companion = await popOut(page);
+  await expect(companion.locator("#secondaryBuffer")).toContainText("retained on redock");
+  await redockCompanion(companion);
+  await expect.poll(() => companion.isClosed()).toBe(true);
+  await expect.poll(focusRequests).toBe(1);
+  await expect.poll(inputFocusRequests).toBe(1);
+  await expect(output).toContainText("retained on redock");
+});
+
 test("companion controls announce selection transfer, pause locally, and redock from Options", async ({ page }) => {
   await page.evaluate(async () => {
     const { manager, feed } = window.outputTest;

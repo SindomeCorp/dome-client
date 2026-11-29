@@ -26,7 +26,7 @@ async function companion(t, options) {
 
 test("pop-out transfers the existing index/state without history iteration or new routing and redocks idempotently", async (t) => {
   const app = await companion(t);
-  const { manager, feed, popup, send, doc } = app;
+  const { manager, feed, popup, send, doc, win, client } = app;
   manager.updateSettings({ open: true, position: "left", selected: ["team-chat"] });
   await feed(Array.from({ length: 500 }, (_, i) => "[-][Team-Chat] row " + i).join("\n") + "\n");
   manager.views.secondary.jump(25, { start: 0, length: 3 });
@@ -35,7 +35,16 @@ test("pop-out transfers the existing index/state without history iteration or ne
   const retired = manager.views.secondary;
   const generation = manager.generation;
   manager.history.snapshot = () => { throw new Error("transfer must not scan history"); };
+  const setTimeout = t.mock.method(win, "setTimeout");
+  const setInterval = t.mock.method(win, "setInterval");
+  const clearTimeout = t.mock.method(win, "clearTimeout");
+  const clearInterval = t.mock.method(win, "clearInterval");
+  const parentFocus = t.mock.method(win, "focus");
+  const inputFocus = t.mock.method(client.inputReader, "focus");
   manager.popout.open();
+  const readiness = setTimeout.mock.calls.find(({ arguments: args }) => args[1] === 10_000);
+  const healthPoll = setInterval.mock.calls.find(({ arguments: args }) => args[1] === 1000);
+  assert.ok(readiness && healthPoll);
   assert.equal(manager.popout.isDetached(), false, "dock remains live until ready");
   assert.match(app.request.features, /width=640,height=480/);
   send("output-popout-ready", { origin: "https://other.example" });
@@ -43,6 +52,10 @@ test("pop-out transfers the existing index/state without history iteration or ne
   send("output-popout-ready", { source: null });
   assert.equal(manager.popout.isDetached(), false);
   send("output-popout-ready");
+  assert.ok(clearTimeout.mock.calls.some(({ arguments: args }) => args[0] === readiness.result));
+  const active = manager.views.secondary;
+  send("output-popout-ready");
+  assert.equal(manager.views.secondary, active, "duplicate readiness must not recreate the attached view");
   retired.render();
   retired.schedule();
   assert.equal(retired.mounted.size, 0, "retired hosts cannot remount hidden history after transfer");
@@ -61,6 +74,9 @@ test("pop-out transfers the existing index/state without history iteration or ne
   assert.equal(focused, 1);
   manager.popout.redock({ focus: false });
   manager.popout.redock();
+  assert.ok(clearInterval.mock.calls.some(({ arguments: args }) => args[0] === healthPoll.result));
+  assert.equal(parentFocus.mock.callCount(), 0, "passive or repeated redock does not refocus the opener");
+  assert.equal(inputFocus.mock.callCount(), 0);
   assert.equal(popup.closed, true);
   assert.equal(manager.views.secondary.index, index);
   assert.equal(manager.views.secondary.win, app.win);
@@ -74,6 +90,9 @@ test("pop-out transfers the existing index/state without history iteration or ne
 
 test("blocked or throwing opens leave routing and dock intact; native bridges hide launch", async (t) => {
   const { manager, win, doc, messages } = await createOutputApp(t);
+  const disabledOpen = t.mock.method(win, "open", () => null);
+  manager.popout.open();
+  assert.equal(disabledOpen.mock.callCount(), 0, "opening requires an enabled split");
   manager.updateSettings({ open: true });
   const generation = manager.generation;
   for (const open of [() => null, () => { throw new Error("blocked"); }]) {
@@ -84,6 +103,9 @@ test("blocked or throwing opens leave routing and dock intact; native bridges hi
     assert.match(messages.at(-1), /blocked/);
   }
   win.DomeNative = { sendInput() {} };
+  win.open = disabledOpen;
+  manager.popout.open();
+  assert.equal(disabledOpen.mock.callCount(), 0, "a native bridge cannot open a browser companion");
   manager.popout.refresh();
   assert.equal(doc.querySelector("#button-output-popout").classList.contains("hide"), true);
 });
@@ -231,10 +253,13 @@ test("readiness timeout, stale handshakes and child unload safely retain seconda
   const { manager, win, popup, send, messages } = await companion(t);
   manager.updateSettings({ open: true });
   const set = win.setTimeout.bind(win);
+  const readinessTimer = 99999;
+  const clearTimeout = t.mock.method(win, "clearTimeout");
   let expire;
-  win.setTimeout = (fn, delay, ...args) => delay === 10_000 ? (expire = fn, 99999) : set(fn, delay, ...args);
+  win.setTimeout = (fn, delay, ...args) => delay === 10_000 ? (expire = fn, readinessTimer) : set(fn, delay, ...args);
   manager.popout.open();
   expire();
+  assert.ok(clearTimeout.mock.calls.some(({ arguments: args }) => args[0] === readinessTimer));
   assert.equal(popup.closed, true);
   assert.match(messages.at(-1), /did not become ready/);
   send("output-popout-ready");
