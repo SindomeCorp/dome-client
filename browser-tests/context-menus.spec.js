@@ -3875,6 +3875,17 @@ test("context menus hit-test fresh text nodes before an output repaint is observ
   await expect(verb).toBeVisible();
   await verb.getByRole("menuitem", { name: "Copy to Clipboard" }).click();
   expect(await page.evaluate(() => window.contextCopied)).toBe("#123:look");
+
+  // Change the same text node in place. There is no child-list edit or click
+  // to prompt fresh matching before the new underline should appear.
+  const updatedRow = page.locator("#lineBuffer [data-output-id]").last();
+  await updatedRow.evaluate((element) => { element.querySelector("mark").firstChild.data = ":inspect"; });
+  await expect(updatedRow).toHaveText("Rendered #123:inspect");
+  await expect.poll(() => underlinedText(updatedRow)).toBe("#123:inspect");
+  await rightText(page, updatedRow, 15);
+  const updatedVerb = page.getByRole("group", { name: "Verb #123:inspect" });
+  await updatedVerb.getByRole("menuitem", { name: "Copy to Clipboard" }).click();
+  expect(await page.evaluate(() => window.contextCopied)).toBe("#123:inspect");
 });
 
 for (const [command, limit] of [["@local-save-note", 2], ["@local-save-node", 3], ["@local-save-node-admin", 4]]) {
