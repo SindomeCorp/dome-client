@@ -1201,6 +1201,50 @@ for (const mode of ["complete old snapshot", "pruned old snapshot"]) {
   });
 }
 
+test("redocking cancels the detached pane's pending context selection", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => window.outputTest.manager.updateSettings({ open: true, selected: ["team-chat"] }));
+  await feed(page, "[-][Team-Chat] pending selected output\n");
+  const opening = page.waitForEvent("popup");
+  await page.locator("#button-output-popout").click();
+  const popup = await opening;
+  const detached = popup.locator("#secondaryBuffer [data-output-id]").filter({ hasText: "pending selected output" });
+  await expect(detached).toBeVisible();
+  await page.evaluate(() => {
+    const { manager } = window.outputTest;
+    const snapshot = manager.snapshot.bind(manager);
+    const pending = Promise.withResolvers();
+    manager.snapshot = (signal) => {
+      manager.snapshot = snapshot;
+      window.detachedSelectionRead = { signal, reject: pending.reject };
+      return pending.promise;
+    };
+  });
+
+  const selectRow = (row) => row.evaluate((element) => {
+    element.focus();
+    document.getSelection().selectAllChildren(element);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await selectRow(detached);
+  await expect.poll(() => page.evaluate(() => window.detachedSelectionRead?.signal.aborted)).toBe(false);
+  const closed = popup.waitForEvent("close");
+  await popup.locator("#button-output-redock").click().catch((error) => {
+    if (!popup.isClosed()) throw error;
+  });
+  await closed;
+  await expect.poll(() => page.evaluate(() => window.detachedSelectionRead.signal.aborted)).toBe(true);
+  await page.evaluate(() => window.detachedSelectionRead.reject(new Error("Obsolete detached selection")));
+  await expect(page.locator("#context-menu-error")).toBeEmpty();
+
+  const docked = page.locator("#secondaryBuffer [data-output-id]").filter({ hasText: "pending selected output" });
+  await expect(docked).toBeVisible();
+  await selectRow(docked);
+  await openSelection(page);
+  await page.getByRole("menuitem", { name: "Copy selected text" }).click();
+  await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("[-][Team-Chat] pending selected output");
+});
+
 test("real context-menu Copy stays within docked and detached output panes", async ({ page }) => {
   await page.context().addInitScript(() => {
     window.localStorage.setItem("dc-output-windows", JSON.stringify({ version: 1, open: true, selected: ["team-chat"] }));

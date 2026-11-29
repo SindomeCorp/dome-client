@@ -796,6 +796,32 @@ test("queued output pruning rejects a selection snapshot instead of copying inco
   assert.deepEqual(writes, ["second"]);
 });
 
+test("disposing an output binding cancels the pending selection snapshot", async (t) => {
+  const { createOutputApp } = await import("../../test-support/output-app.js");
+  const { client, doc, win, manager, feed } = await createOutputApp(t);
+  const copy = t.mock.fn();
+  Object.defineProperty(win.navigator, "clipboard", { value: { writeText: copy } });
+  const controller = setupContextMenus({ client, doc, win, matcherFactory: localMatcher });
+  t.after(() => controller.destroy());
+  await controller.ready;
+  await feed("selected before disposal\n");
+  const row = doc.querySelector("#lineBuffer [data-output-id]");
+  const pending = Promise.withResolvers();
+  const snapshot = t.mock.method(manager, "snapshot", () => pending.promise);
+
+  doc.getSelection().selectAllChildren(row);
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  assert.equal(snapshot.mock.callCount(), 1);
+  const [signal] = snapshot.mock.calls[0].arguments;
+  assert.equal(signal.aborted, false);
+  manager.views.main.disposeContextMenus();
+  assert.equal(signal.aborted, true);
+  pending.reject(new Error("Obsolete detached selection"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector("#context-menu-error").textContent, "");
+  assert.equal(copy.mock.callCount(), 0);
+});
+
 test("a current output snapshot missing its trailing boundary cannot offer a partial copy", async (t) => {
   const { createOutputApp } = await import("../../test-support/output-app.js");
   const { client, doc, win, manager, feed } = await createOutputApp(t);
