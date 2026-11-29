@@ -49,10 +49,9 @@ export function setupOutputClipboard(manager) {
       current.text = text;
       if (current.waiting) manager.report("Selected output is ready. Press Ctrl/Cmd+C or choose Copy again to copy it.");
     } catch (error) {
-      if (error.name !== "AbortError") {
-        if (prepared === current) discard();
-        manager.report("Preparing selected output failed: " + error.message);
-      }
+      if (controller.signal.aborted || error.name === "AbortError") return;
+      discard();
+      manager.report("Preparing selected output failed: " + error.message);
     }
   }
 

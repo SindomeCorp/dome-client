@@ -1013,6 +1013,77 @@ test("clearing during selection preparation aborts it without offering obsolete 
   assert.equal(copy.defaultPrevented, false, "ordinary new selections still use native copying");
 });
 
+test("obsolete clipboard errors stay silent, and a current failure can be retried", async (t) => {
+  const { manager, client, doc, win, feed, messages } = await createOutputApp(t);
+  const lines = Array.from({ length: 1000 }, (_, index) => "line " + index);
+  await feed(lines.join("\n") + "\n");
+  const view = manager.views.main;
+  view.setPaused(true);
+  const tail = view.mounted.get(1000).firstChild;
+  const selection = doc.getSelection();
+  selection.selectAllChildren(tail.parentElement);
+  view.element.scrollTop = 0;
+  view.onScroll();
+  view.render();
+  const head = view.mounted.get(2).firstChild;
+  const copy = (setData) => {
+    const event = new win.Event("copy", { bubbles: true, cancelable: true });
+    if (setData) event.clipboardData = { setData };
+    doc.body.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+  };
+
+  const snapshot = manager.snapshot.bind(manager);
+  const requests = [];
+  const snapshots = t.mock.method(manager, "snapshot", (signal, ...bounds) => {
+    if (requests.length === 3) return snapshot(signal, ...bounds);
+    const pending = Promise.withResolvers();
+    requests.push({ signal, ...pending });
+    return pending.promise;
+  });
+  selection.setBaseAndExtent(tail, 8, head, 0);
+  copy();
+  selection.setBaseAndExtent(tail, 8, head, 2);
+  copy();
+  assert.deepEqual(requests.map(({ signal }) => signal.aborted), [true, false]);
+  requests[0].reject(new Error("obsolete clipboard fixture failure"));
+  await delay(0);
+  assert.equal(messages.at(-1), "Preparing selected output. Copy again when it is ready.");
+  assert.equal(requests[1].signal.aborted, false);
+
+  requests[1].reject(new Error("current clipboard fixture failure"));
+  await delay(0);
+  assert.equal(messages.at(-1), "Preparing selected output failed: current clipboard fixture failure");
+  copy();
+  assert.equal(requests.length, 3);
+  requests[2].resolve({ first: 3 });
+  await delay(0);
+  assert.equal(messages.at(-1), "Preparing selected output failed: Some selected history was removed. Please select the text again.");
+
+  copy();
+  await expectText(doc.querySelector("#output-announcements"), "Selected output is ready. Press Ctrl/Cmd+C or choose Copy again to copy it.");
+  const retained = lines.slice(1);
+  retained[0] = retained[0].slice(2);
+  const written = t.mock.fn();
+  copy(written);
+  assert.deepEqual(written.mock.calls[0].arguments, ["text/plain", retained.join("\n")]);
+
+  client.preferences.performanceBuffer = 999;
+  manager.prune();
+  assert.equal(manager.history.first, 2);
+  copy(written);
+  assert.equal(snapshots.mock.callCount(), 4, "pruning only older rows keeps the prepared selection");
+  assert.deepEqual(written.mock.calls[1].arguments, written.mock.calls[0].arguments);
+
+  const visible = view.mounted.get(3).firstChild;
+  selection.setBaseAndExtent(visible, 1, visible, 4);
+  const native = new win.Event("copy", { bubbles: true, cancelable: true });
+  native.clipboardData = { setData: written };
+  doc.body.dispatchEvent(native);
+  assert.equal(native.defaultPrevented, false);
+  assert.equal(written.mock.callCount(), 2);
+});
+
 test("prepared selections include only their pane and split closure releases the cached copy", async (t) => {
   const { manager, doc, win, feed } = await createOutputApp(t);
   manager.updateSettings({ open: true, selected: ["team-chat"] });

@@ -3162,7 +3162,7 @@ test("scrolling while text is selected renders old rows and copies the entire lo
     window.copyPreparations = [];
     manager.snapshot = async (signal, ...bounds) => {
       const pending = Promise.withResolvers();
-      window.copyPreparations.push({ signal, release: pending.resolve });
+      window.copyPreparations.push({ signal, release: pending.resolve, reject: pending.reject });
       await pending.promise;
       return snapshot(signal, ...bounds);
     };
@@ -3185,10 +3185,13 @@ test("scrolling while text is selected renders old rows and copies the entire lo
   await page.keyboard.press("Control+c");
   await expect.poll(() => page.evaluate(() => window.copyPreparations.map(({ signal }) => signal.aborted)))
     .toEqual([true, false]);
-  await page.evaluate(() => {
-    window.copyPreparations[0].release();
-    window.copyPreparations[1].release();
+  // Finish the obsolete read first so its failure cannot be masked by the newer ready message.
+  await page.evaluate(async () => {
+    window.copyPreparations[0].reject(new Error("obsolete clipboard fixture failure"));
+    await new Promise(requestAnimationFrame);
   });
+  await expect(page.locator("#output-announcements")).toHaveText("Preparing selected output. Copy again when it is ready.");
+  await page.evaluate(() => window.copyPreparations[1].release());
   await expect(page.locator("#output-announcements")).toContainText("Selected output is ready.");
   await copyThroughNativeEvent(page, expected);
 });
