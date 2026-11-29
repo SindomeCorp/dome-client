@@ -819,11 +819,22 @@ test("legacy output keyboard navigation clamps to its rows and opens each refere
   await page.keyboard.press("Enter");
   await expect.poll(() => page.evaluate(() => window.contextCopied)).toBe("#789");
   await expect(gridRows.nth(0)).toBeFocused();
+
+  // The final digit lives in the inner ANSI span rather than directly on the row.
+  await rightText(page, gridRows.first(), "Grid first #78".length);
+  await expect(page.getByRole("menuitem", { name: "Copy to Clipboard", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(gridRows.first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(first).toBeFocused();
 
   const link = first.getByRole("link");
   await link.focus();
+  const allowsArrow = (key) => link.evaluate((element, key) => element.dispatchEvent(new window.KeyboardEvent("keydown", {
+    key, bubbles: true, cancelable: true
+  })), key);
+  expect(await allowsArrow("ArrowDown")).toBe(true);
+  expect(await allowsArrow("ArrowUp")).toBe(true);
   await page.keyboard.press("ArrowDown");
   await expect(link).toBeFocused();
   await first.focus();

@@ -584,6 +584,7 @@ test("real output parser and menu events target ANSI spans, execute one command,
   doc.getSelection().selectAllChildren(textNode.parentElement);
   const handled = contextClick();
   assert.equal(handled.defaultPrevented, true);
+  assert.equal(doc.getSelection().isCollapsed, true, "right-click discards an automatic selection before showing reference actions");
   assert.equal(observedClicks.includes(handled), false, "a handled reference click must stop bubbling");
   assert.deepEqual([...doc.querySelectorAll("[role=menuitem]")].map((item) => item.textContent), ["Copy to Clipboard", "List verb"]);
   assert.deepEqual(sends, []);

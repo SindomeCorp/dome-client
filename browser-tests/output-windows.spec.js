@@ -2821,7 +2821,11 @@ test("the real client Page Up and Page Down move focus through virtual scrollbac
   await expect(output).toBeFocused();
   await move("PageDown", 21);
   await move("PageUp", 1);
+  const beforeArrow = await output.evaluate((element) => element.scrollTop);
   await move("ArrowDown", 2);
+  // In virtual output the arrow should scroll to the focused row, even if it
+  // is already visible. Merely moving focus would leave the old row at the top.
+  await expect.poll(() => output.evaluate((element) => element.scrollTop)).toBeGreaterThan(beforeArrow);
 
   const link = exactRow(2).getByRole("link");
   await link.focus();
