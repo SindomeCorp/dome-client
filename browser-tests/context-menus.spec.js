@@ -4684,6 +4684,29 @@ test("real Connect follows saved TLS independently for each host and port", asyn
   expect(await page.evaluate(() => window.localStorage.getItem("game-transport-tls:other-fixture.invalid:7443"))).toBe("true");
 });
 
+test("real Connect saves an explicit TLS opt-out for the current address", async ({ page }) => {
+  const key = "game-transport-tls:secure-fixture.invalid:7443";
+  await page.addInitScript((preference) => {
+    if (window.localStorage.getItem(preference) === null) window.localStorage.setItem(preference, "true");
+  }, key);
+  await page.route("**/player-client/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" }));
+  await page.goto("/fixture/connect/?multi=1");
+  const tls = page.getByLabel("Use TLS", { exact: true });
+  await expect(tls).toBeChecked();
+  await tls.uncheck();
+  await page.getByRole("button", { name: "Connect Now", exact: true }).click();
+  await expect(page).toHaveTitle("Local navigation fixture");
+  const target = new URL(page.url());
+  expect(target.pathname).toBe("/player-client/");
+  expect(Object.fromEntries(target.searchParams)).toEqual({ gh: "secure-fixture.invalid", gp: "7443" });
+  expect(await page.evaluate((preference) => window.localStorage.getItem(preference), key)).toBe("false");
+
+  await page.goto("/fixture/connect/?multi=1");
+  await expect(page.getByLabel("HOSTNAME", { exact: true })).toHaveValue("secure-fixture.invalid");
+  await expect(page.getByLabel("PORT", { exact: true })).toHaveValue("7443");
+  await expect(tls).not.toBeChecked();
+});
+
 test("real command history search recalls and edits commands without sending them", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("my-input-buffer", JSON.stringify(["look", "say Alpha", "say Alpha", "pose alphabet", "say other"]));

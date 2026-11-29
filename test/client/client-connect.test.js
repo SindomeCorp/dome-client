@@ -192,6 +192,52 @@ test("connect workflow initializes and parses TLS transport mode", () => {
   assert.equal(parsePlayerClientTransportMode("?transport_mode=ssl"), "tcp");
 });
 
+test("connect TLS falls back to storage and accepts only a stored boolean true", (t) => {
+  const { window } = setupDom(t, `<!doctype html><html><body>
+    <input id="moo-hostname" value="secure.example">
+    <input id="moo-port" value="4444">
+    <input id="mud-use-tls" type="checkbox">
+  </body></html>`);
+  const doc = window.document;
+  const host = doc.getElementById("moo-hostname");
+  const tls = doc.getElementById("mud-use-tls");
+  const stored = new Map([
+    ["game-transport-tls:secure.example:4444", "true"],
+    ["game-transport-tls:insecure.example:4444", "false"],
+    ["game-transport-tls:quoted.example:4444", JSON.stringify("true")],
+    ["game-transport-tls:broken.example:4444", "unparseable"],
+    ["game-transport-tls:empty.example:4444", ""]
+  ]);
+  const storage = { getItem: (key) => stored.get(key) ?? null };
+  initializeTransportModeField({
+    doc,
+    storage,
+    store: {},
+    host: "secure.example",
+    port: "4444"
+  });
+  for (const [address, enabled] of [
+    ["secure.example", true], ["unknown.example", false],
+    ["insecure.example", false], ["quoted.example", false], ["broken.example", false], ["empty.example", false]
+  ]) {
+    host.value = address;
+    host.dispatchEvent(new window.Event("change"));
+    assert.equal(tls.checked, enabled, address);
+  }
+
+  tls.checked = true;
+  initializeTransportModeField({ doc, storage: null, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, false);
+  tls.checked = true;
+  initializeTransportModeField({ doc, storage: {}, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, false);
+
+  host.remove();
+  doc.getElementById("moo-port").remove();
+  initializeTransportModeField({ doc, storage, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, true, "the supplied address works when the edit fields are absent");
+});
+
 test("connect page chrome temporarily clears existing background images", (t) => {
   t.mock.timers.enable();
   const { window } = setupDom(t, "<!doctype html><html><head></head><body></body></html>");
@@ -218,25 +264,38 @@ test("connect action stores login only when credentials are present", (t) => {
   </body></html>`, { suppressNavigationErrors: true });
   const store = createStore(t);
   const savedUsersStore = { addUser: t.mock.fn() };
+  const navigation = { location: "" };
   const connect = createConnectAction({
     doc: window.document,
-    win: window,
+    win: navigation,
     store,
     savedUsersStore
   });
 
-  try {
-    connect();
-  } catch (err) {
-    void err;
-  }
+  connect();
 
   const writes = store.put.mock.calls.map((call) => call.arguments);
   assert.equal(savedUsersStore.addUser.mock.callCount(), 0);
   assert.ok(!writes.some(([key]) => key === "dc-user-login"));
   assert.ok(writes.some(([key, value]) => key === "game-hostname" && value === "moo.sindome.org"));
   assert.ok(writes.some(([key, value]) => key === "game-port" && value === "5555"));
-  assert.ok(writes.some(([key, value]) => key === "game-transport-tls:moo.sindome.org:5555" && value === true));
+  const transportKey = "game-transport-tls:moo.sindome.org:5555";
+  assert.ok(writes.some(([key, value]) => key === transportKey && value === true));
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555&transport_mode=tls");
+
+  const tls = window.document.getElementById("mud-use-tls");
+  tls.checked = false;
+  connect();
+  assert.deepEqual(store.put.mock.calls.at(-1).arguments, [transportKey, false]);
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555");
+
+  const writesBeforeRemoval = store.put.mock.callCount();
+  for (const field of [tls, window.document.getElementById("moo-hostname"), window.document.getElementById("moo-port")]) field.remove();
+  connect();
+  assert.deepEqual(store.put.mock.calls.slice(writesBeforeRemoval).map(({ arguments: args }) => args), [
+    ["game-hostname", "moo.sindome.org"], ["game-port", "5555"]
+  ]);
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555");
 });
 
 test("saved user picker handles preset characters, commands, and menu dismissal", (t) => {
