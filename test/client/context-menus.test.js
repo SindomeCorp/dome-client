@@ -796,6 +796,31 @@ test("queued output pruning rejects a selection snapshot instead of copying inco
   assert.deepEqual(writes, ["second"]);
 });
 
+test("a current output snapshot missing its trailing boundary cannot offer a partial copy", async (t) => {
+  const { createOutputApp } = await import("../../test-support/output-app.js");
+  const { client, doc, win, manager, feed } = await createOutputApp(t);
+  const copy = t.mock.fn();
+  Object.defineProperty(win.navigator, "clipboard", { value: { writeText: copy } });
+  const controller = setupContextMenus({ client, doc, win, matcherFactory: localMatcher });
+  t.after(() => controller.destroy());
+  await controller.ready;
+  await feed("first selection row\nlast selection row\n");
+  const [first, last] = doc.querySelectorAll("#lineBuffer [data-output-id]");
+  const read = t.mock.method(manager, "snapshot", (_, from, through) =>
+    Promise.resolve(manager.history.snapshot(through - 1, from)));
+
+  doc.getSelection().setBaseAndExtent(first.firstChild, 0, last.firstChild, last.firstChild.length);
+  doc.dispatchEvent(new win.Event("selectionchange"));
+  assert.equal(read.mock.callCount(), 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector("#context-menu-error").textContent, "Selected history was removed. Select the text again.");
+  const menuKey = new win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true });
+  last.dispatchEvent(menuKey);
+  assert.equal(menuKey.defaultPrevented, false);
+  assert.equal(doc.querySelector("[role=menu]"), null);
+  assert.equal(copy.mock.callCount(), 0);
+});
+
 test("detaching one selected row blocks an already queued context-menu action", async (t) => {
   const { createOutputApp } = await import("../../test-support/output-app.js");
   const { client, doc, win, manager, feed } = await createOutputApp(t);

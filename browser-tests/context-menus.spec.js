@@ -1201,6 +1201,58 @@ for (const mode of ["complete old snapshot", "pruned old snapshot"]) {
   });
 }
 
+test("real context-menu Copy stays within docked and detached output panes", async ({ page }) => {
+  await page.context().addInitScript(() => {
+    window.localStorage.setItem("dc-output-windows", JSON.stringify({ version: 1, open: true, selected: ["team-chat"] }));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { async writeText(text) { window.contextCopied = text; } }
+    });
+  });
+  const previous = (await fixtureState(page)).connections;
+  await page.goto("/?entry=real");
+  await expect.poll(async () => (await fixtureState(page)).connections).toBeGreaterThan(previous);
+  await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Player (Fallback)");
+  const { commands } = await fixtureState(page);
+  await socketFeed(page, "[-][Team-Chat] alpha tail\r\nmain only\r\n[-][Team-Chat] beta last\r\n");
+  const main = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "main only" });
+  await expect(main).toBeVisible();
+
+  const copyFromSecondary = async (host) => {
+    const first = host.locator("#secondaryBuffer [data-output-id]").filter({ hasText: "alpha tail" });
+    const last = host.locator("#secondaryBuffer [data-output-id]").filter({ hasText: "beta last" });
+    await expect(first).toBeVisible();
+    await last.evaluate((row) => {
+      row.focus();
+      const earlier = document.querySelector("#secondaryBuffer [data-output-id]").firstChild;
+      const later = row.firstChild;
+      document.getSelection().setBaseAndExtent(later, later.data.indexOf(" last"), earlier, earlier.data.indexOf("alpha"));
+    });
+    await openSelection(host);
+    await host.getByRole("menuitem", { name: "Copy selected text" }).click();
+    await expect.poll(() => host.evaluate(() => window.contextCopied)).toBe("alpha tail\n[-][Team-Chat] beta");
+    await host.evaluate(() => document.getSelection().removeAllRanges());
+  };
+
+  await copyFromSecondary(page);
+  const crossesPanes = await main.evaluate((row) => {
+    const end = document.querySelector("#secondaryBuffer [data-output-id]").firstChild;
+    document.getSelection().setBaseAndExtent(row.firstChild, 0, end, end.length);
+    return [row, end.parentElement].map((target) => target.dispatchEvent(new window.KeyboardEvent("keydown", {
+      key: "F10", shiftKey: true, bubbles: true, cancelable: true
+    })));
+  });
+  expect(crossesPanes).toEqual([true, true]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.evaluate(() => document.getSelection().removeAllRanges());
+
+  const opening = page.waitForEvent("popup");
+  await page.locator("#button-output-popout").click();
+  const popup = await opening;
+  await copyFromSecondary(popup);
+  expect((await fixtureState(page)).commands).toEqual(commands);
+});
+
 test("context-menu Copy follows visible selection offsets after plain and ANSI-split host tags", async ({ page }) => {
   await page.context().addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { async writeText(text) { window.contextCopied = text; } } });
