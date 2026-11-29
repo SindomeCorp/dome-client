@@ -727,6 +727,22 @@ test("live and exported output keep media controls independent on one ANSI row",
   assert.equal(templates[1].content.querySelector("video source")?.getAttribute("src"), video);
 });
 
+test("preview IDs distinguish a later row from a multi-digit index in the first row", async (t) => {
+  const { manager, feed } = await createOutputApp(t);
+  const first = Array.from({ length: 11 }, (_, index) => "https://fixture.invalid/first-" + index + ".png");
+  const last = "https://fixture.invalid/later.png";
+  await feed([first.join(" "), ...Array.from({ length: 9 }, (_, index) => "plain " + index), last].join("\n") + "\n");
+  const [firstRow, lastRow] = [1, 11].map((id) => manager.views.main.element.querySelector(`[data-output-id="${id}"]`));
+  const a = firstRow.querySelectorAll("[data-output-media]")[10];
+  const b = lastRow.querySelector("[data-output-media]");
+  assert.ok(a && b);
+  a.click();
+  b.click();
+  const images = [...manager.views.main.element.querySelectorAll("img")];
+  assert.deepEqual(images.map((image) => image.getAttribute("src")), [first.at(-1), last]);
+  assert.notEqual(images[0].id, images[1].id);
+});
+
 test("media mounts once and remounting historical rows does not retrigger alerts", async (t) => {
   const { manager, client, doc, feed } = await createOutputApp(t);
   let alerts = 0;

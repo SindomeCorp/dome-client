@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 /* global document */
 import setupDom from "../../test-support/setup-dom.js";
+import { setupImageButtons } from "../../src/client/features/terminal/buttons.js";
+import { setupChevronToggle } from "../../src/client/features/terminal/chevron-toggle.js";
 import {
   createSocketOutputRenderer,
   wrapLinesToDivs
@@ -123,6 +125,32 @@ test("legacy socket output preserves URL fragments beside styled object referenc
   assert.equal(client.buffer.querySelector("[data-image-url]")?.dataset.imageUrl, image);
   assert.equal(client.buffer.querySelector("img")?.getAttribute("src"), image);
   assert.deepEqual([...client.buffer.querySelectorAll(".all-copy")].map((ref) => ref.textContent), ["#42", "$thing"]);
+});
+
+test("legacy previews keep their own slots when timestamp and random digits overlap", (t) => {
+  const { window } = setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  const times = [1, 11, 21];
+  const samples = [0.0012335, 0.0002335, 0.0012335];
+  t.mock.method(window.performance, "now", () => times.shift());
+  t.mock.method(Math, "random", () => samples.shift());
+  setupImageButtons({ client });
+  setupChevronToggle({ client });
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t) });
+  const urls = ["first", "second", "third"].map((name) => "https://fixture.invalid/" + name + ".png");
+  renderer.appendOutputSegment(urls.join("\n"));
+  const controls = [...client.buffer.querySelectorAll("[data-image-id]")];
+  assert.equal(controls.length, 3);
+  assert.equal(new Set(controls.map((control) => control.dataset.imageId)).size, 3);
+  controls[1].click();
+  assert.equal(controls[0].nextElementSibling.querySelector("img"), null);
+  assert.equal(controls[1].nextElementSibling.querySelector("img")?.getAttribute("src"), urls[1]);
+  assert.equal(controls[2].nextElementSibling.querySelector("img"), null);
+  controls[2].click();
+  assert.equal(controls[2].nextElementSibling.querySelector("img")?.getAttribute("src"), urls[2]);
+  controls[1].click();
+  assert.equal(controls[1].nextElementSibling.querySelector("img"), null);
+  assert.equal(controls[2].nextElementSibling.querySelector("img")?.getAttribute("src"), urls[2]);
 });
 
 test("wrapLinesToDivs preserves blank output lines without trailing blank", () => {

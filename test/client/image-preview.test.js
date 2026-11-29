@@ -93,3 +93,42 @@ test("SVG manual previews use an image element with the existing width bound", (
   assert.equal(elem.querySelector("img").style.maxWidth, "75%");
   assert.equal(elem.querySelector("svg, object, iframe"), null);
 });
+
+test("manual YouTube previews honor the available width and require an HTTP URL", (t) => {
+  const dom = new JSDOM("<div><span></span></div>");
+  t.after(() => dom.window.close());
+  const buffer = dom.window.document.querySelector("div");
+  const elem = buffer.querySelector("span");
+  const url = "http://youtu.be/fixture";
+  const parseYouTubeID = t.mock.fn(() => "fixture");
+  for (const [width, previewWidth] of [[320, 300], [900, 560]]) {
+    Object.defineProperty(buffer, "clientWidth", { configurable: true, value: width });
+    attachImagePreview({ elem, imageId: "video", url, parseYouTubeID, buffer });
+    const frame = elem.querySelector("iframe");
+    assert.ok(frame);
+    assert.equal(frame.width, String(previewWidth));
+    assert.equal(frame.height, String(Math.floor(previewWidth * 0.5652)));
+  }
+  parseYouTubeID.mock.resetCalls();
+  assert.equal(buildImagePreviewHtml({
+    imageId: "ftp", url: "ftp://fixture.invalid/link?target=https://youtu.be/fixture", parseYouTubeID
+  }), "");
+  assert.equal(parseYouTubeID.mock.callCount(), 0);
+});
+
+test("the legacy toggle tolerates a missing control or an already removed preview slot", (t) => {
+  const dom = new JSDOM("<div><i class=\"icon-chevron-up\"></i><span id=\"spreview\"></span></div>");
+  t.after(() => dom.window.close());
+  const buffer = dom.window.document.querySelector("div");
+  const control = buffer.querySelector("i");
+  const slot = buffer.querySelector("span");
+  const attachImage = t.mock.fn();
+  const debug = t.mock.fn();
+  const options = { buffer, imageId: "preview", imageURL: "https://fixture.invalid/preview.png", attachImage, logger: { debug } };
+  toggleImagePreview({ ...options, control: null });
+  slot.remove();
+  toggleImagePreview({ ...options, control });
+  assert.equal(attachImage.mock.callCount(), 0);
+  assert.equal(debug.mock.callCount(), 2);
+  assert.ok(control.classList.contains("icon-chevron-up"));
+});

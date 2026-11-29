@@ -311,6 +311,14 @@ test("real legacy output preserves numeric link fragments and nearby references"
   await expect(output.locator("img")).toHaveCount(0);
   await preview.click();
   await expect(output.locator("img")).toHaveAttribute("src", link);
+  const secondLink = "https://media.example/second.png";
+  await page.request.post("/fixture/data", { data: { text: secondLink + "\r\n" } });
+  const secondPreview = output.locator(`[data-image-url="${secondLink}"]`);
+  await secondPreview.click();
+  await expect(output.locator("img")).toHaveCount(2);
+  await expect(secondPreview.locator("..").locator("img")).toHaveAttribute("src", secondLink);
+  await output.locator(`[data-image-url="${link}"]`).click();
+  await expect(output.locator("img")).toHaveAttribute("src", secondLink);
 
   const setWrap = async (name) => {
     await page.locator("#button-client-options").click();
