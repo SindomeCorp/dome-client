@@ -32,9 +32,17 @@ export function createSocketOutputRenderer({
   let sdwcNowrapActive = false;
   let activeSdwcNowrapBlock = null;
 
+  const highlightReferences = (text) => text
+    .replace(/(\#\d+\b)/g, "<span class=\"all-copy\">$1</span>")
+    .replace(/(\$\w*)/g, "<span class=\"all-copy\">$1</span>");
+
   const linkifyUrlsWithPreview = (segment) => {
-    return segment.replace(replacements.urlRegex, function (raw) {
-      const url = raw;
+    let result = "";
+    let offset = 0;
+    // Highlight only text outside the links so fragments stay intact in their attributes and labels.
+    for (const match of segment.matchAll(replacements.urlRegex)) {
+      const [url] = match;
+      result += highlightReferences(segment.slice(offset, match.index));
       const media = getPreviewMedia(url);
       const isVideo = media?.type === "video";
       const ytId = /^https?:\/\//i.test(url) ? client.parseYouTubeID(url) : false;
@@ -61,8 +69,10 @@ export function createSocketOutputRenderer({
         }
         out += "</span>";
       }
-      return out;
-    });
+      result += out;
+      offset = match.index + url.length;
+    }
+    return result + highlightReferences(segment.slice(offset));
   };
 
   const linkifyHosts = (segment) => {
@@ -81,14 +91,8 @@ export function createSocketOutputRenderer({
   };
 
   const renderOutputRuns = (runs) => {
-    let outputSegment = runs.map(renderAnsiRunHtml).join("");
-
-    outputSegment = linkifyUrlsWithPreview(outputSegment);
-    outputSegment = linkifyHosts(outputSegment);
-    outputSegment = outputSegment.replace(/(\#\d+\b)/g, "<span class=\"all-copy\">$1</span>");
-    outputSegment = outputSegment.replace(/(\$\w*)/g, "<span class=\"all-copy\">$1</span>");
-
-    return outputSegment;
+    const html = runs.map(renderAnsiRunHtml).join("");
+    return linkifyHosts(linkifyUrlsWithPreview(html));
   };
 
   const triggerAlertIfMatched = (outputSegment) => {

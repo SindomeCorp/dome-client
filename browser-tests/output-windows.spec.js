@@ -283,6 +283,36 @@ for (const legacy of [true, false]) {
   });
 }
 
+test("real legacy output preserves numeric link fragments and nearby references", async ({ page }) => {
+  await page.route("https://media.example/**", (route) => route.abort());
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  // The real terminal entry falls back to its legacy renderer without a workspace.
+  await page.route(/\?entry=real&splits=off$/, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const workspace = "id=\"output-workspace\"";
+    expect(html).toContain(workspace);
+    await route.fulfill({ response, body: html.replace(workspace, "id=\"legacy-fixture-workspace\"") });
+  }, { times: 1 });
+  await page.goto("/?entry=real&splits=off");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  const link = "https://media.example/picture.png?format=png&size=4#123";
+  await page.request.post("/fixture/data", {
+    data: { text: "legacy fragment #42 \u001b[31m" + link + "\u001b[0m after $thing\r\n" }
+  });
+  const output = page.locator("#lineBuffer");
+  const anchor = output.getByRole("link", { name: link, exact: true });
+  await expect(anchor).toHaveAttribute("href", link);
+  await expect(anchor.locator("..")).toHaveClass(/xterm256-Red/);
+  await expect(output.locator(".all-copy")).toHaveText(["#42", "$thing"]);
+  const preview = output.locator("[data-image-url]");
+  await expect(preview).toHaveAttribute("data-image-url", link);
+  await expect(output.locator("img")).toHaveCount(0);
+  await preview.click();
+  await expect(output.locator("img")).toHaveAttribute("src", link);
+});
+
 test("docked and detached output keep named keyboard regions and list positions", async ({ page }) => {
   await page.evaluate(async () => {
     const { manager, feed } = window.outputTest;

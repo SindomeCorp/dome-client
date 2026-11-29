@@ -64,6 +64,56 @@ test("preview controls use pathname extensions in both automatic and collapsed m
   }
 });
 
+test("expanded legacy video and YouTube previews use their respective media and dimensions", (t) => {
+  setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  client.preferences.imagePreview = true;
+  const movie = "https://fixture.invalid/movie.mp4";
+  const videoPage = "https://www.youtube.com/watch?v=fixtureclip";
+  client.parseYouTubeID = (url) => url === videoPage ? "fixtureclip" : null;
+  let tick = 50;
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t), nowMs: () => tick++ });
+  for (const [bufferWidth, previewWidth] of [[320, 300], [900, 560]]) {
+    Object.defineProperty(client.buffer, "clientWidth", { configurable: true, value: bufferWidth });
+    client.buffer.replaceChildren();
+    renderer.appendOutputSegment(movie + " " + videoPage);
+    const video = client.buffer.querySelector("video");
+    assert.ok(video);
+    assert.equal(video.querySelector("source")?.getAttribute("src"), movie);
+    assert.equal(video.querySelector("source")?.type, "video/mp4");
+    assert.equal(video.loop, true);
+    assert.equal(video.hasAttribute("muted"), true);
+    assert.equal(video.autoplay, true);
+    const frame = client.buffer.querySelector("iframe");
+    assert.ok(frame);
+    assert.equal(frame.getAttribute("src"), "https://www.youtube.com/embed/fixtureclip");
+    assert.equal(frame.width, String(previewWidth));
+    assert.equal(frame.height, String(Math.floor(previewWidth * 0.5652)));
+    assert.equal(frame.hasAttribute("allowfullscreen"), true);
+    const controls = [...client.buffer.querySelectorAll("[data-image-id]")];
+    assert.equal(controls.length, 2);
+    assert.notEqual(controls[0].dataset.imageId, controls[1].dataset.imageId);
+    assert.deepEqual(controls.map((control) => control.dataset.imageUrl), [movie, videoPage]);
+    assert.ok(controls.every((control) => control.classList.contains("icon-chevron-down")));
+  }
+});
+
+test("legacy socket output preserves URL fragments beside styled object references", (t) => {
+  setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  client.preferences.imagePreview = true;
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t) });
+  const page = "https://fixture.invalid/wiki#123";
+  const image = "https://fixture.invalid/picture.png?size=2&fit=cover#456";
+  renderer.appendOutputSegment("before #42 \u001b[31m" + page + "\u001b[0m then \u001b[1m" + image + "\u001b[0m after $thing");
+  const links = [...client.buffer.querySelectorAll("a")];
+  assert.deepEqual(links.map((link) => link.getAttribute("href")), [page, image, image]);
+  assert.deepEqual(links.slice(0, 2).map((link) => link.textContent), [page, image]);
+  assert.equal(client.buffer.querySelector("[data-image-url]")?.dataset.imageUrl, image);
+  assert.equal(client.buffer.querySelector("img")?.getAttribute("src"), image);
+  assert.deepEqual([...client.buffer.querySelectorAll(".all-copy")].map((ref) => ref.textContent), ["#42", "$thing"]);
+});
+
 test("wrapLinesToDivs preserves blank output lines without trailing blank", () => {
   assert.equal(
     wrapLinesToDivs("one\n\n<span style=\"color:red\"></span>\ntwo\n"),
