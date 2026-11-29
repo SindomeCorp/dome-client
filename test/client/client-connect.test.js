@@ -156,6 +156,7 @@ test("connect workflow helpers parse query strings and initialize address fields
 
   assert.equal(getParameterByName("auto", "?auto=first+last&x=1"), "first last");
   assert.equal(getParameterByName("missing", "?auto=hero"), null);
+  assert.equal(getParameterByName("auto", "?notauto=hero"), null);
 
   initializeAddressFields({
     doc: window.document,
@@ -164,7 +165,12 @@ test("connect workflow helpers parse query strings and initialize address fields
   });
 
   assert.equal(window.document.getElementById("moo-hostname").value, "moo.example");
-  assert.equal(window.document.getElementById("moo-port").value, "7777");
+  const port = window.document.getElementById("moo-port");
+  assert.equal(port.value, "7777");
+  port.value = "";
+  initializeAddressFields({ doc: window.document, host: "unused.example", port: "5555" });
+  assert.equal(port.value, "5555");
+  assert.equal(window.document.getElementById("moo-hostname").value, "moo.example");
 });
 
 test("connect workflow initializes and parses TLS transport mode", () => {
@@ -246,12 +252,23 @@ test("connect page chrome temporarily clears existing background images", (t) =>
   setupConnectPageChrome({ doc: window.document, win: window });
 
   assert.equal(window.document.body.style.overflowY, "auto");
+  assert.equal(window.document.body.style.scrollbarWidth, "none");
+  assert.equal(window.document.body.style.msOverflowStyle, "none");
   assert.match(window.document.head.textContent, /scrollbar/);
   assert.equal(window.document.body.style.backgroundImage, "none");
 
   t.mock.timers.tick(10);
 
   assert.equal(window.document.body.style.backgroundImage, "url(\"http://example.com/hero.png\")");
+
+  const schedule = t.mock.fn();
+  for (const backgroundImage of ["", "none"]) {
+    setupConnectPageChrome({
+      doc: window.document,
+      win: { getComputedStyle: () => ({ backgroundImage }), setTimeout: schedule }
+    });
+  }
+  assert.equal(schedule.mock.callCount(), 0, "an absent image does not schedule restoration");
 });
 
 test("connect action stores login only when credentials are present", (t) => {

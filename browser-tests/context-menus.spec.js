@@ -4629,6 +4629,11 @@ test("real Connect auto-selects a stored character only when it exists", async (
     window.localStorage.setItem("user-backup-passwd", JSON.stringify("fixture-backup"));
   });
   await page.route("**/player-client/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Local navigation fixture</title>" }));
+  await page.goto("/fixture/connect/?notauto=BACKUP");
+  await expect(page.locator("body")).toHaveCSS("scrollbar-width", "none");
+  await expect(page.locator("#user-picker .user-picker-label")).toHaveText("alpha");
+  expect(await page.evaluate(() => window.localStorage.getItem("dc-user-login"))).toBeNull();
+
   await page.goto("/fixture/connect/?auto=missing");
   await expect(page.locator("#user-picker .user-picker-label")).toHaveText("alpha");
   expect(await page.evaluate(() => window.localStorage.getItem("dc-user-login"))).toBeNull();
