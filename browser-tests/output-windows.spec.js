@@ -1454,8 +1454,18 @@ test("real companion Find tracks new output and resets after Clear Buffer", asyn
   expect(html).toMatch(/main needle[\s\S]+first needle[\s\S]+second needle[\s\S]+another main needle[\s\S]+third needle/);
   await expect(popup.locator("#output-popout-status")).toHaveText("Log saved.");
 
-  await page.locator("#button-clear-buffer").click();
-  await expect(count).toHaveText("No matches");
+  const clear = page.locator("#button-clear-buffer");
+  const countAtClear = await count.evaluateHandle((element) => {
+    const observed = {};
+    const button = window.opener.document.querySelector("#button-clear-buffer");
+    // Observe Clear before a later incremental search can discard stale results.
+    button.addEventListener("click", () => { observed.text = element.textContent; }, { once: true });
+    return observed;
+  });
+  await clear.click();
+  expect(popup.isClosed()).toBe(false);
+  expect(await countAtClear.evaluate((observed) => observed.text)).toBe("No matches");
+  await countAtClear.dispose();
   await expect(query).toHaveValue("needle");
   await expect(output.locator("mark")).toHaveCount(0);
   await feed("new main needle\r\n[-][Team-Chat] replacement needle\r\n");
@@ -1467,6 +1477,47 @@ test("real companion Find tracks new output and resets after Clear Buffer", asyn
 
   await page.evaluate(() => { window.gameName = ""; });
   await expect(await popOut(page)).toHaveTitle("Secondary Output — Webclient");
+});
+
+test("clearing the main buffer aborts a pending detached Find snapshot", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.evaluate(async () => {
+    const { manager, feed } = window.outputTest;
+    manager.updateSettings({ open: true, selected: ["team-chat"] });
+    await feed("[-][Team-Chat] old needle\n");
+  });
+  const popup = await popOut(page);
+  await popup.getByRole("button", { name: "Find", exact: true }).click();
+  const query = popup.getByRole("searchbox", { name: "Find" });
+  const count = popup.locator("#output-find-count");
+  await expect(count).toHaveText("");
+  await page.evaluate(() => {
+    const { manager } = window.outputTest;
+    const snapshot = manager.snapshot;
+    manager.snapshot = async (signal, ...bounds) => {
+      manager.snapshot = snapshot;
+      const result = await snapshot.call(manager, signal, ...bounds);
+      const gate = Promise.withResolvers();
+      window.pendingDetachedFind = { signal, release: gate.resolve };
+      await gate.promise;
+      return result;
+    };
+  });
+  await query.fill("needle");
+  await expect.poll(() => page.evaluate(() => window.pendingDetachedFind?.signal.aborted)).toBe(false);
+  await page.bringToFront();
+  await page.locator("#button-clear-buffer").click();
+  const aborted = await page.evaluate(() => {
+    const pending = window.pendingDetachedFind;
+    pending.release();
+    return pending.signal.aborted;
+  });
+  expect(aborted).toBe(true);
+  expect(popup.isClosed()).toBe(false);
+  await expect(count).toHaveText("No matches");
+  await page.evaluate(() => window.outputTest.feed("[-][Team-Chat] new needle\n"));
+  await expect(count).toHaveText("1 of 1");
+  await expect(popup.locator("#secondaryBuffer")).not.toContainText("old needle");
 });
 
 test("Find highlights only the matching text across styled output spans", async ({ page }) => {
