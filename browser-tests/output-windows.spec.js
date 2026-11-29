@@ -541,6 +541,62 @@ test("the real Options export reports a failed download and releases the abandon
   expect(errors).toEqual([]);
 });
 
+test("real Options refreshes toggles and presentation after confirming a reset", async ({ page }) => {
+  await page.goto("/?entry=real");
+  await page.locator("#button-client-options").click();
+  const hints = page.locator("#commands-option");
+  const enabled = hints.getByRole("button", { name: "Yes", exact: true });
+  const disabled = hints.getByRole("button", { name: "No", exact: true });
+  const general = page.getByRole("tab", { name: "General", exact: true });
+  const presentation = page.getByRole("tab", { name: "Presentation", exact: true });
+  const imports = page.getByRole("tab", { name: "Import/Export", exact: true });
+  const reset = page.getByRole("button", { name: "Reset to Defaults", exact: true });
+  const theme = page.locator("#colorset-option select");
+  const size = page.locator("#outfontsize-option input");
+  const output = page.locator("#lineBuffer");
+
+  await disabled.click();
+  await expect(disabled).toHaveClass(/btn-primary/);
+  await expect(enabled).not.toHaveClass(/btn-primary/);
+  await presentation.click();
+  await theme.selectOption("snow");
+  await size.fill("16.5");
+  await size.press("Tab");
+  await expect(output).toHaveClass(/colorset-snow/);
+  await expect(output).toHaveCSS("font-size", "22px");
+
+  await imports.click();
+  page.removeAllListeners("dialog");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await reset.click();
+  await presentation.click();
+  await expect(theme).toHaveValue("snow");
+  await expect(size).toHaveValue("16.5");
+  await general.click();
+  await expect(disabled).toHaveClass(/btn-primary/);
+  await expect(enabled).not.toHaveClass(/btn-primary/);
+
+  await imports.click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await reset.click();
+  await expect(page.locator("#client-options-import-export-indicator")).toHaveText("Defaults restored.");
+  await general.click();
+  await expect(enabled).toHaveClass(/btn-primary/);
+  await expect(disabled).not.toHaveClass(/btn-primary/);
+  await presentation.click();
+  await expect(theme).toHaveValue("normal");
+  await expect(size).toHaveValue("9.75");
+  await expect(output).not.toHaveClass(/colorset-snow/);
+  await expect(output).toHaveCSS("font-size", "13px");
+
+  await page.reload();
+  await page.locator("#button-client-options").click();
+  await expect(enabled).toHaveClass(/btn-primary/);
+  await presentation.click();
+  await expect(theme).toHaveValue("normal");
+  await expect(size).toHaveValue("9.75");
+});
+
 test("real Options saves the full number entered for the scrollback limit", async ({ page }) => {
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previous = await connections();

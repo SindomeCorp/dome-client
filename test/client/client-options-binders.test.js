@@ -218,3 +218,63 @@ test("refresh restores saved Options controls and a color change synchronizes bo
   ]);
   assert.equal(scrolls, 4);
 });
+
+
+test("the Options binder skips unregistered rows and restores a toggle in either direction", (t) => {
+  const dom = new JSDOM(`<div class="client-options-page">
+    <div class="option-row" id="commands-option">
+      <button class="enabled-state" data-val="true">Yes</button>
+      <button class="disabled-state btn-primary" data-val="false">No</button>
+    </div>
+    <div class="option-row" id="unknown-option">
+      <button class="enabled-state" data-val="true">Unknown</button>
+      <select><option value="unregistered">Unknown</option></select>
+      <input type="text" value="unregistered">
+    </div>
+    <div class="option-row" id="options-import-row"><input type="file"></div>
+  </div>`);
+  t.after(() => dom.window.close());
+  const { document, Event } = dom.window;
+  const command = { state: false, ok: [true, false] };
+  const get = t.mock.fn((name) => {
+    assert.equal(name, "commands");
+    return command;
+  });
+  const save = t.mock.fn();
+  const apply = t.mock.fn((_name, state) => { command.state = state; });
+  const scrollBuffer = t.mock.fn();
+  const binder = createClientOptionControlBinder({
+    options: { options: { commands: command }, save, get },
+    getActions: () => ({ setClientOption: apply, scrollBuffer }),
+    logger: { debug() {} }
+  });
+  const root = { root: document };
+  binder.refreshClientOptions(root);
+  binder.bindOptionButtons(root);
+  binder.bindOptionSelects(root);
+  binder.bindOptionInputs(root);
+  document.querySelector("#unknown-option button").click();
+  document.querySelector("#unknown-option select").dispatchEvent(new Event("change"));
+  document.querySelector("#unknown-option input").dispatchEvent(new Event("change"));
+  document.querySelector("#options-import-row input").dispatchEvent(new Event("change"));
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(apply.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+  assert.equal(scrollBuffer.mock.callCount(), 0);
+
+  const yes = document.querySelector("#commands-option .enabled-state");
+  const no = document.querySelector("#commands-option .disabled-state");
+  yes.click();
+  assert.equal(yes.classList.contains("btn-primary"), true);
+  assert.equal(no.classList.contains("btn-primary"), false);
+  binder.refreshClientOptions(root);
+  assert.equal(yes.classList.contains("btn-primary"), true);
+  assert.equal(no.classList.contains("btn-primary"), false);
+  no.click();
+  assert.equal(yes.classList.contains("btn-primary"), false);
+  assert.equal(no.classList.contains("btn-primary"), true);
+  assert.deepEqual(apply.mock.calls.map(({ arguments: args }) => args), [
+    ["commandSuggestions", true, { source: "ui" }],
+    ["commandSuggestions", false, { source: "ui" }]
+  ]);
+});
