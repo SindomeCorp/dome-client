@@ -231,6 +231,63 @@ test("closed companions and incoming output restore the dock without dropping li
   assert.equal(manager.history.length, 2);
 });
 
+test("retrying Pop Out immediately starts a new attempt after a closed companion that never became ready", async (t) => {
+  const { manager, popup, win, doc, close, feed, messages } = await companion(t);
+  manager.updateSettings({ open: true, selected: ["team-chat"] });
+  await feed("[-][Team-Chat] retained on retry\n");
+  const focusClosed = t.mock.method(popup, "focus");
+  const open = t.mock.method(win, "open", () => popup.closed ? null : popup);
+  const launch = doc.querySelector("#button-output-popout");
+  launch.click();
+  close();
+  launch.click();
+  assert.equal(open.mock.callCount(), 2);
+  assert.equal(focusClosed.mock.callCount(), 0);
+  assert.match(messages.at(-1), /browser blocked the pop-out/);
+  assert.equal(manager.popout.isDetached(), false);
+  assert.match(manager.views.secondary.element.textContent, /retained on retry/);
+});
+
+test("companion checks recover secondary output when the child document becomes inaccessible", async (t) => {
+  for (const signal of ["focus", "duplicate readiness"]) {
+    const { manager, popup, win, feed } = await companion(t);
+    manager.updateSettings({ open: true, selected: ["team-chat"] });
+    await feed("[-][Team-Chat] retained after navigation\n");
+    let inaccessible = false;
+    const child = new Proxy(popup, {
+      get(target, key) {
+        if (inaccessible && key === "document") throw new win.DOMException("Cross-origin document", "SecurityError");
+        return Reflect.get(target, key);
+      }
+    });
+    const open = t.mock.method(win, "open", () => child);
+    const focus = t.mock.method(win, "focus");
+    const errors = [];
+    win.addEventListener("error", (event) => errors.push(event.error));
+    manager.popout.open();
+    const [url] = open.mock.calls[0].arguments;
+    const instance = new URL(url, win.location.href).hash.slice("#instance=".length);
+    const receive = (data) => win.dispatchEvent(new win.MessageEvent("message", { source: child, origin: win.location.origin, data }));
+    receive(null);
+    const docked = manager.views.secondary;
+    assert.equal(manager.popout.isDetached(), false);
+    receive({ type: "output-popout-ready", instance });
+    assert.equal(manager.popout.isDetached(), true);
+    const detached = manager.views.secondary;
+
+    inaccessible = true;
+    if (signal === "focus") win.dispatchEvent(new win.Event("focus"));
+    else receive({ type: "output-popout-ready", instance });
+    assert.deepEqual(errors, []);
+    assert.equal(detached.destroyed, true);
+    assert.equal(manager.popout.isDetached(), false);
+    assert.ok(manager.views.secondary.element === docked.element);
+    assert.ok(manager.views.secondary.index === detached.index);
+    assert.equal(focus.mock.callCount(), 0);
+    assert.equal(popup.closed, true);
+  }
+});
+
 test("closing, layout changes, import and reset cannot leave a companion behind", async (t) => {
   for (const action of ["close", "layout", "reset", "import"]) {
     const { manager, popup, feed, send } = await companion(t);
@@ -284,7 +341,9 @@ test("parent pagehide closes its companion, while beforeunload and reconnect pre
 
 test("child navigation redocks, malformed readiness cannot steal history, and load failures fall back safely", async (t) => {
   for (const failure of [false, true]) {
-    const { manager, popup, send, feed, win } = await companion(t);
+    const { manager, popup, send, feed, win, messages } = await companion(t);
+    const warn = t.mock.method(manager.logger, "warn");
+    const focus = t.mock.method(win, "focus");
     manager.updateSettings({ open: true, selected: ["team-chat"] });
     await feed("[-][Team-Chat] retained\n");
     const index = manager.views.secondary.index;
@@ -296,7 +355,15 @@ test("child navigation redocks, malformed readiness cannot steal history, and lo
       popup.document.querySelector = (selector) => selector === "#secondaryBuffer" ? null : query(selector);
     }
     send("output-popout-ready");
-    if (!failure) send("output-popout-closing");
+    if (failure) {
+      assert.match(messages.at(-1), /could not load.*remains docked/);
+      const [message, error] = warn.mock.calls.at(-1)?.arguments ?? [];
+      assert.match(message, /attach output pop-out/);
+      assert.match(error?.message, /did not load its display/);
+    } else {
+      send("output-popout-closing");
+    }
+    assert.equal(focus.mock.callCount(), 0);
     assert.equal(popup.closed, true);
     assert.equal(manager.views.secondary.index, index);
     assert.equal(manager.views.secondary.win, win);

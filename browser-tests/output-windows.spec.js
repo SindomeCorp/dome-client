@@ -988,6 +988,44 @@ test("real companion redock requests input focus only when the user chooses Redo
   await expect(output).toContainText("retained on redock");
 });
 
+test("the real client announces a failed companion load and can retry without losing output", async ({ page, context }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.addInitScript(() => {
+    window.localStorage.setItem("dc-output-windows", JSON.stringify({ version: 1, open: true, selected: ["team-chat"] }));
+  });
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  const feed = (text) => page.request.post("/fixture/data", { data: { text: "[-][Team-Chat] " + text + "\r\n" } });
+  await feed("before the failure");
+  const output = page.locator("#secondaryBuffer");
+  const announcement = page.locator("#output-announcements");
+  await expect(output).toContainText("before the failure");
+
+  // The actual companion entry script still loads, but its response has no usable output element.
+  await context.route("**/output-window/", async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const bufferId = "id=\"secondaryBuffer\"";
+    expect(html).toContain(bufferId);
+    await route.fulfill({ response, body: html.replace(bufferId, "id=\"unavailableBuffer\"") });
+  }, { times: 1 });
+  const focusRequests = await observeWindowFocusRequests(page);
+  await page.locator("#button-output-popout").click();
+  await expect(announcement).toHaveAttribute("aria-live", "polite");
+  await expect(announcement).toHaveText("The pop-out could not load. Secondary output remains docked.");
+  expect(await focusRequests()).toBe(0);
+  await expect(output).toContainText("before the failure");
+  await feed("after the failure");
+  await expect(output).toContainText("after the failure");
+
+  const popup = await popOut(page);
+  await expect(popup.locator("#secondaryBuffer")).toContainText("before the failure");
+  await expect(popup.locator("#secondaryBuffer")).toContainText("after the failure");
+  await redockCompanion(popup);
+  await expect(output).toContainText("after the failure");
+});
+
 test("companion controls announce selection transfer, pause locally, and redock from Options", async ({ page }) => {
   await page.evaluate(async () => {
     const { manager, feed } = window.outputTest;
