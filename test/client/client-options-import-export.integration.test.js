@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setupClientOptionsDom } from "./index.js";
+import { bindImportExportControls, buildExportPayload, importClientOptionsJson } from "../../src/client/features/options/client-options-import-export-ui.js";
+import { buildClientOptionState } from "../../src/shared/client-options.js";
 
-const setOutputActions = (options, output = []) => {
+const setOutputActions = (options, output = [], extraActions = {}) => {
   options.setClientOptionsActions({
     setClientOption(name, value) {
       const keyByPreference = {
@@ -35,7 +37,8 @@ const setOutputActions = (options, output = []) => {
       options.clientOptions.save(keyByPreference[name], value);
     },
     appendOutput: (text) => output.push(text),
-    scrollBuffer() {}
+    scrollBuffer() {},
+    ...extraActions
   });
 };
 
@@ -180,7 +183,7 @@ test("client-options import rejects non-object payload", async () => {
   }
 });
 
-test("client-options reset cancellation keeps current preferences", async () => {
+test("client-options reset cancellation keeps current preferences", async (t) => {
   const html = `<!doctype html><html><body>
   <div class="client-options-page">
     <div id="commands-option" class="option-row">
@@ -200,11 +203,28 @@ test("client-options reset cancellation keeps current preferences", async () => 
   try {
     const options = await import(`../../src/client/entrypoints/client-options.js?reset-cancel=${Date.now()}`);
     Object.assign(options.store, store);
-    setOutputActions(options);
+    const output = [];
+    const scrollBuffer = t.mock.fn();
+    setOutputActions(options, output, { scrollBuffer });
     window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
     options.clientOptions.save("commands", false);
-    window.document.getElementById("client-options-reset-defaults").click();
+    options.refreshClientOptions();
+    const { document } = window;
+    const reset = document.getElementById("client-options-reset-defaults");
+    reset.click();
     assert.equal(options.clientOptions.get("commands").state, false);
+    assert.deepEqual(output, []);
+    assert.equal(scrollBuffer.mock.callCount(), 0);
+
+    let confirmation;
+    window.confirm = (message) => { confirmation = message; return true; };
+    reset.click();
+    assert.match(confirmation, /Resetting to defaults will overwrite your current settings/);
+    assert.equal(options.clientOptions.get("commands").state, true);
+    assert.ok(document.querySelector("#commands-option .enabled-state").classList.contains("btn-primary"));
+    assert.equal(scrollBuffer.mock.callCount(), 1);
+    assert.deepEqual(output, ["Reset all client options to defaults.\n"]);
+    assert.equal(document.querySelector("#client-options-import-export-indicator").textContent, "Defaults restored.");
   } finally {
     window.confirm = originalConfirm;
   }
@@ -298,8 +318,14 @@ test("client-options import cancellation does not open file picker", async () =>
     importInput.click = () => {
       clickCount += 1;
     };
-    window.document.getElementById("client-options-import").click();
+    const importButton = window.document.getElementById("client-options-import");
+    importButton.click();
     assert.equal(clickCount, 0);
+    let confirmation;
+    window.confirm = (message) => { confirmation = message; return true; };
+    importButton.click();
+    assert.match(confirmation, /Importing preferences will overwrite your current settings/);
+    assert.equal(clickCount, 1);
   } finally {
     window.confirm = originalConfirm;
   }
@@ -336,4 +362,130 @@ test("client-options import change with no selected file is a no-op", async () =
 
   assert.equal(options.clientOptions.get("commands").state, true);
   assert.equal(output.length, 0);
+});
+
+
+test("Options reports when browser download support is unavailable and retries with a JSON blob", async (t) => {
+  const { window } = setupClientOptionsDom(`<div class="client-options-page">
+    <button id="client-options-export">Export</button>
+    <button id="client-options-import">Import</button>
+    <input id="client-options-import-file" type="file">
+    <button id="client-options-reset-defaults">Reset</button>
+  </div>`);
+  const { document } = window;
+  const options = { options: { commands: {} }, get: () => ({ state: false }) };
+  const appendOutput = t.mock.fn();
+  const scrollBuffer = t.mock.fn();
+  const showToast = t.mock.fn();
+  const create = t.mock.method(URL, "createObjectURL", () => "blob:options-fixture");
+  const revoke = t.mock.method(URL, "revokeObjectURL", () => {});
+  let filename;
+  t.mock.method(window.HTMLAnchorElement.prototype, "click", function () {
+    assert.equal(this.isConnected, true);
+    filename = this.download;
+  });
+  const actions = { appendOutput, scrollBuffer };
+  bindImportExportControls({ doc: document, win: window, options, actions, showToast });
+  const button = document.querySelector("#client-options-export");
+  const blob = Object.getOwnPropertyDescriptor(globalThis, "Blob");
+  try {
+    Object.defineProperty(globalThis, "Blob", { configurable: true, value: undefined });
+    button.click();
+  } finally {
+    Object.defineProperty(globalThis, "Blob", blob);
+  }
+
+  assert.deepEqual(appendOutput.mock.calls.map(({ arguments: args }) => args), [
+    ["Client options export is not supported in this environment.\n"]
+  ]);
+  assert.equal(scrollBuffer.mock.callCount(), 1);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(revoke.mock.callCount(), 0);
+
+  assert.equal(Object.hasOwn(buildExportPayload({ options, actions }), "outputWindows"), false);
+  actions.getOutputWindows = () => ({ version: 1, open: true });
+  create.mock.mockImplementationOnce(() => { throw new Error("Fixture download is unavailable"); });
+  button.click();
+  assert.equal(scrollBuffer.mock.callCount(), 2);
+  assert.deepEqual(appendOutput.mock.calls.at(-1).arguments, ["Client options export error: unable to download preferences.\n"]);
+  assert.equal(revoke.mock.callCount(), 0);
+
+  button.click();
+  assert.equal(create.mock.callCount(), 2);
+  const [exported] = create.mock.calls[1].arguments;
+  assert.equal(exported.type, "application/json;charset=utf-8");
+  assert.deepEqual(revoke.mock.calls[0].arguments, ["blob:options-fixture"]);
+  assert.equal(document.querySelector("a[download]"), null);
+  assert.match(filename, /^dome-client-options-.*\.json$/);
+  assert.deepEqual(showToast.mock.calls.map(({ arguments: args }) => args), [["Export failed.", true], ["Preferences exported."]]);
+  const payload = JSON.parse(await exported.text());
+  assert.deepEqual(payload.preferences, { commands: false });
+  assert.deepEqual(payload.outputWindows, { version: 1, open: true });
+});
+
+test("Options import preserves an explicit secondary value and reads live main settings for older backups", async (t) => {
+  const options = { options: buildClientOptionState(), get: () => ({ state: "standard" }) };
+  const applyOptionValue = t.mock.fn();
+  const refreshClientOptions = t.mock.fn();
+  const showToast = t.mock.fn();
+  const appendOutput = t.mock.fn();
+  const scrollBuffer = t.mock.fn();
+  const routing = { version: 1, open: true, position: "left" };
+  const importOutputWindows = t.mock.fn(() => ({ skipped: 2 }));
+  const actions = {
+    getPreference: (name) => ({
+      lineBufferFont: "courier", colorSet: "snow", lineBufferFontSizePt: 17
+    })[name],
+    importOutputWindows,
+    appendOutput,
+    scrollBuffer
+  };
+  const config = { options, actions, applyOptionValue, refreshClientOptions, showToast };
+  await importClientOptionsJson(config);
+  assert.equal(applyOptionValue.mock.callCount(), 0);
+  assert.equal(appendOutput.mock.callCount(), 0);
+  assert.equal(refreshClientOptions.mock.callCount(), 0);
+
+  for (const text of ["{", "[]"]) {
+    await importClientOptionsJson({ ...config, file: { text: async () => text } });
+  }
+  assert.equal(applyOptionValue.mock.callCount(), 0);
+  assert.equal(refreshClientOptions.mock.callCount(), 0);
+  assert.equal(scrollBuffer.mock.callCount(), 2);
+  assert.deepEqual(appendOutput.mock.calls.map(({ arguments: args }) => args[0]), [
+    "Client options import error: invalid JSON file.\n",
+    "Client options import error: JSON must be an object of option keys.\n"
+  ]);
+  assert.deepEqual(showToast.mock.calls.map(({ arguments: args }) => args), [
+    ["Import failed.", true], ["Import failed.", true]
+  ]);
+  appendOutput.mock.resetCalls();
+  scrollBuffer.mock.resetCalls();
+  showToast.mock.resetCalls();
+
+  await importClientOptionsJson({ ...config, file: {
+    text: async () => JSON.stringify({ preferences: { secondarycolorset: "acid" }, outputWindows: routing })
+  } });
+  assert.deepEqual(new Map(applyOptionValue.mock.calls.map(({ arguments: args }) => args)), new Map([
+    ["secondarycolorset", "acid"],
+    ["secondaryoutfont", "courier"],
+    ["secondaryoutfontsize", 17]
+  ]));
+  assert.equal(applyOptionValue.mock.callCount(), 3);
+  assert.equal(importOutputWindows.mock.callCount(), 1);
+  assert.deepEqual(importOutputWindows.mock.calls[0].arguments, [routing]);
+  assert.equal(refreshClientOptions.mock.callCount(), 1);
+  assert.equal(scrollBuffer.mock.callCount(), 1);
+  assert.deepEqual(appendOutput.mock.calls.map(({ arguments: args }) => args[0]), [
+    "Imported 1 client option.\n", "Skipped 2 invalid imported option values.\n"
+  ]);
+  assert.deepEqual(showToast.mock.calls[0].arguments, ["Preferences imported."]);
+
+  const withoutRouting = { appendOutput, scrollBuffer };
+  await importClientOptionsJson({ ...config, actions: withoutRouting, file: {
+    text: async () => JSON.stringify({ preferences: { commands: true }, outputWindows: routing })
+  } });
+  assert.ok(applyOptionValue.mock.calls.some(({ arguments: args }) => args[0] === "commands" && args[1] === true));
+  assert.equal(importOutputWindows.mock.callCount(), 1);
+  assert.equal(appendOutput.mock.calls.at(-1).arguments[0], "Imported 1 client option.\n");
 });

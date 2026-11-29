@@ -487,6 +487,61 @@ test("the real Options import keeps newer imports and resets when an older file 
   await expect(output.getByText("Client options import error: invalid JSON file.", { exact: true })).toHaveCount(0);
 });
 
+test("real Options retries the same preference file after a read failure", async ({ page }) => {
+  const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
+  const previous = await connections();
+  await page.goto("/?entry=real");
+  await expect.poll(connections).toBeGreaterThan(previous);
+  await page.locator("#button-client-options").click();
+  await page.getByRole("tab", { name: "Import/Export", exact: true }).click();
+  const button = page.getByRole("button", { name: "Import File", exact: true });
+  const file = page.locator("#client-options-import-file");
+  const status = page.locator("#client-options-import-export-indicator");
+  const output = page.locator("#lineBuffer");
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    let failed = false;
+    File.prototype.text = function () {
+      if (this.name === "retry-options.json" && !failed) {
+        failed = true;
+        return Promise.reject(new Error("Fixture preference file could not be read"));
+      }
+      return read.call(this);
+    };
+  });
+  page.removeAllListeners("dialog");
+  const selected = {
+    name: "retry-options.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ preferences: { outfontsize: 16.5 } }))
+  };
+  const choose = async () => {
+    const confirmation = page.waitForEvent("dialog").then(async (dialog) => {
+      const message = dialog.message();
+      await dialog.accept();
+      return message;
+    });
+    const chooser = page.waitForEvent("filechooser");
+    await button.click();
+    expect(await confirmation).toContain("Importing preferences will overwrite your current settings.");
+    await (await chooser).setFiles(selected);
+  };
+
+  await choose();
+  await expect(status).toHaveText("Import failed.");
+  await expect(status).toHaveClass(/is-error/);
+  await expect(file).toHaveValue("");
+  await expect(output).toHaveCSS("font-size", "13px");
+  await expect(output.getByText("Client options import error: invalid JSON file.", { exact: true })).toHaveCount(1);
+
+  await choose();
+  await expect(status).toHaveText("Preferences imported.");
+  await expect(status).not.toHaveClass(/is-error/);
+  await expect(file).toHaveValue("");
+  await expect(output).toHaveCSS("font-size", "22px");
+  await expect(output.getByText("Imported 1 client option.", { exact: true })).toHaveCount(1);
+  await expect(output.getByText("Client options import error: invalid JSON file.", { exact: true })).toHaveCount(1);
+});
+
 test("the real Options export reports a failed download and releases the abandoned URL", async ({ page }) => {
   const connections = async () => (await (await page.request.get("/fixture/state")).json()).connections;
   const previous = await connections();
