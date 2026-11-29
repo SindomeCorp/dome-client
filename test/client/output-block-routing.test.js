@@ -90,11 +90,19 @@ test("output commitment resumes on its next turn even without more socket traffi
   const timers = t.mock.method(win, "setTimeout", () => 1);
   const clock = t.mock.method(win.performance, "now", () => 109);
   clock.mock.mockImplementationOnce(() => 100);
-  const rows = Array.from({ length: 65 }, (_, i) => `committed row ${i + 1}`);
+  const rows = Array.from({ length: 129 }, (_, i) => `committed row ${i + 1}`);
 
   manager.appendRuns([{ text: rows.join("\n") + "\n", classes: [], inlineStyles: [] }], { local: true });
   assert.equal(timers.mock.callCount(), 2, "the budget queues both more commitment and indexing");
+  assert.equal(manager.committed, 64);
   assert.equal(manager.views.main.index.length, 0);
+
+  const extra = "row before the queued slice";
+  rows.push(extra);
+  clock.mock.mockImplementationOnce(() => 100);
+  manager.appendRuns([{ text: extra + "\n", classes: [], inlineStyles: [] }], { local: true });
+  assert.equal(manager.committed, 128);
+  assert.equal(timers.mock.callCount(), 2, "another batch must reuse the already scheduled continuation");
 
   timers.mock.calls[0].arguments[0]();
   timers.mock.calls[1].arguments[0]();
@@ -161,21 +169,25 @@ test("projection pruning cancels discarded work and retains the last row of a pa
   const jobs = [];
   t.mock.method(manager.runner, "match", (batch, _rules, { signal }) => {
     const reply = Promise.withResolvers();
-    signal.addEventListener("abort", () => reply.resolve(batch.map(() => false)), { once: true });
+    signal?.addEventListener("abort", () => reply.resolve(batch.map(() => false)), { once: true });
     jobs.push({ batch, signal, resolve: reply.resolve });
     return reply.promise;
   });
+  manager.startBlock();
+  manager.appendRuns([{ text: "[g] discarded block\nblock body\n", classes: [], inlineStyles: [] }]);
+  manager.endBlock();
   for (const text of ["[g] discarded batch\n", "discarded earlier row\n[g] retained last row\n"]) {
     manager.appendRuns([{ text, classes: [], inlineStyles: [] }]);
   }
-  assert.deepEqual(jobs.map(({ batch }) => batch), [["[g] discarded batch"], ["discarded earlier row", "[g] retained last row"]]);
+  assert.deepEqual(jobs.map(({ batch }) => batch), [["[g] discarded block"], ["[g] discarded batch"], ["discarded earlier row", "[g] retained last row"]]);
   client.preferences.performanceBuffer = 1;
   manager.prune();
-  assert.equal(jobs[0].signal.aborted, true);
-  assert.equal(jobs[1].signal.aborted, false, "the row exactly at the retention boundary still needs its decision");
+  assert.equal(jobs[0].signal?.aborted, true, "an evicted block must cancel its routing request");
+  assert.equal(jobs[1].signal.aborted, true);
+  assert.equal(jobs[2].signal.aborted, false, "the row exactly at the retention boundary still needs its decision");
   assert.equal(manager.routing.size, 1);
 
-  jobs[1].resolve([false, true]);
+  jobs[2].resolve([false, true]);
   await manager.idle();
   assert.deepEqual(lines(manager.views.main), []);
   assert.deepEqual(lines(manager.views.secondary), ["[g] retained last row"]);
@@ -382,7 +394,11 @@ test("clear during a pending decision releases the old block and reconnect ends 
   manager.updateSettings({ open: true, selected: ["grid-output"] });
   client.parseSocketData(start + "[g] discarded\n");
   await manager.inputQueue.idle();
+  assert.equal(manager.routing.size, 1);
+  client.parseSocketData(end + "discard queued socket output\n");
   manager.clear();
+  assert.equal(workers[0].terminated, true, "clearing stops the running routing worker");
+  assert.equal(manager.routing.size, 0, "clearing releases old routing controllers before the next batch");
   workers[0].release();
   manager.updateSettings({ selected: [] });
   await feed("after clear\n");

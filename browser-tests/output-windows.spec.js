@@ -1260,6 +1260,20 @@ test("real companion redock requests input focus only when the user chooses Redo
   await expect.poll(focusRequests).toBe(1);
   await expect.poll(inputFocusRequests).toBe(1);
   await expect(output).toContainText("retained on redock");
+
+  companion = await popOut(page);
+  await expect(companion.locator("#secondaryBuffer")).toContainText("retained on redock");
+  await page.bringToFront();
+  const dialogs = [];
+  page.on("dialog", (dialog) => dialogs.push(dialog.message()));
+  const redock = page.getByRole("button", { name: "REDOCK", exact: true });
+  await redock.click();
+  await expect.poll(() => companion.isClosed()).toBe(true);
+  await expect(page.getByRole("button", { name: "CLOSE SPLIT", exact: true })).toBeVisible();
+  await expect(output).toContainText("retained on redock");
+  await expect(page.locator("#lineBuffer")).not.toContainText("retained on redock");
+  await expect.poll(inputFocusRequests).toBe(2);
+  expect(dialogs).toEqual([]);
 });
 
 test("the real client announces a failed companion load and can retry without losing output", async ({ page, context }) => {
@@ -2108,9 +2122,13 @@ test("real Pause follows focus in the secondary header without toggling the main
   const initial = await connections();
   await page.goto("/?entry=real");
   await expect.poll(connections).toBeGreaterThan(initial);
-  await page.locator("#button-output-split").click();
-  const main = page.locator("#lineBuffer");
   const dock = page.locator("#secondaryBuffer");
+  const split = page.getByRole("button", { name: "SPLIT", exact: true });
+  await expect(dock).toBeHidden();
+  await split.click();
+  await expect(page.getByRole("button", { name: "CLOSE SPLIT", exact: true })).toBeVisible();
+  await expect(dock).toBeVisible();
+  const main = page.locator("#lineBuffer");
   await main.focus();
   const secondaryHeader = page.locator("#output-secondary-panel header");
   const closeSecondary = secondaryHeader.getByRole("button", { name: "Close secondary output window" });
