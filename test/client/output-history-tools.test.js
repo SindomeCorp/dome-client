@@ -923,9 +923,11 @@ test("a prepared selection uses the native clipboard event and is invalidated by
   view.element.scrollTop = 0;
   view.onScroll();
   view.render();
-  doc.getSelection().setBaseAndExtent(view.mounted.get(1).firstChild, 0, tail, 8);
+  doc.getSelection().setBaseAndExtent(view.mounted.get(1).firstChild, 2, tail, 4);
   doc.dispatchEvent(new win.Event("selectionchange"));
   await settle();
+  assert.equal(messages.some((message) => message.startsWith("Selected output is ready.")), false,
+    "background preparation does not announce readiness before Copy");
   const missing = new win.Event("copy", { bubbles: true, cancelable: true });
   doc.body.dispatchEvent(missing);
   assert.equal(missing.defaultPrevented, true);
@@ -941,7 +943,10 @@ test("a prepared selection uses the native clipboard event and is invalidated by
   let mimeType;
   event.clipboardData = { setData(type, text) { mimeType = type; copied = text; } };
   doc.body.dispatchEvent(event);
-  assert.equal(copied, Array.from({ length: 1000 }, (_, i) => "line " + i).join("\n"));
+  const lines = Array.from({ length: 1000 }, (_, i) => "line " + i);
+  lines[0] = lines[0].slice(2);
+  lines[999] = lines[999].slice(0, 4);
+  assert.equal(copied === lines.join("\n"), true, "prepared Copy keeps both partial endpoints");
   assert.equal(mimeType, "text/plain");
   assert.equal(messages.at(-1), "Selected output copied.");
   manager.clear();

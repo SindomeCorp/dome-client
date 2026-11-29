@@ -3234,7 +3234,20 @@ test("mouse drag and wheel selection crosses unmounted history without losing co
   await page.evaluate(() => {
     Object.defineProperty(window.navigator, "clipboard", { configurable: true, get() { throw new Error("Async clipboard is unavailable"); } });
     document.addEventListener("copy", (event) => { window.copiedOutput = event.clipboardData.getData("text/plain"); });
-    return window.outputTest.feed(Array.from({ length: 2000 }, (_, i) => "drag selected line " + i).join("\n") + "\n");
+    const { feed, manager } = window.outputTest;
+    const snapshot = manager.snapshot.bind(manager);
+    window.finishedCopyReads = [];
+    manager.snapshot = async (signal, first, last) => {
+      const rows = await snapshot(signal, first, last);
+      return {
+        first: rows.first,
+        *[Symbol.iterator]() {
+          yield* rows;
+          window.setTimeout(() => window.finishedCopyReads.push([first, last]), 0);
+        }
+      };
+    };
+    return feed(Array.from({ length: 2000 }, (_, i) => "drag selected line " + i).join("\n") + "\n");
   });
   const tail = await page.locator("#lineBuffer [data-output-id='2000']").boundingBox();
   const pane = await page.locator("#lineBuffer").boundingBox();
@@ -3261,10 +3274,15 @@ test("mouse drag and wheel selection crosses unmounted history without losing co
     for (let id = endpoints[0].id; id <= endpoints[1].id; id++) parts.push("drag selected line " + (id - 1));
     parts[parts.length - 1] = parts[parts.length - 1].slice(0, endpoints[1].offset);
     parts[0] = parts[0].slice(endpoints[0].offset);
-    return { text: parts.join("\n"), lines: parts.length };
+    return { text: parts.join("\n"), lines: parts.length, bounds: endpoints.map(({ id }) => id) };
   });
   expect(expected.lines).toBeGreaterThan(150);
   expect(await page.locator("[data-output-id]").count()).toBeLessThan(400);
+  await expect.poll(() => page.evaluate((bounds) => window.finishedCopyReads.some(
+    ([first, last]) => first === bounds[0] && last === bounds[1]
+  ), expected.bounds)).toBe(true);
+  await expect(page.locator("#output-announcements")).not.toContainText("Selected output is ready.");
+  expect(await page.evaluate(() => window.lastOutputStatus ?? "")).not.toContain("Selected output is ready.");
   await copyThroughNativeEvent(page, expected.text);
 });
 
