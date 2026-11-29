@@ -55,7 +55,7 @@ test("pop-out transfers the existing index/state without history iteration or ne
   assert.ok(clearTimeout.mock.calls.some(({ arguments: args }) => args[0] === readiness.result));
   const active = manager.views.secondary;
   send("output-popout-ready");
-  assert.equal(manager.views.secondary, active, "duplicate readiness must not recreate the attached view");
+  assert.ok(manager.views.secondary === active, "duplicate readiness must not recreate the attached view");
   retired.render();
   retired.schedule();
   assert.equal(retired.mounted.size, 0, "retired hosts cannot remount hidden history after transfer");
