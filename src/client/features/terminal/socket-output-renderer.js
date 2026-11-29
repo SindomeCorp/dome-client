@@ -153,26 +153,26 @@ export function createSocketOutputRenderer({
       return;
     }
     const nowrapEnabled = client.preferences?.sdwcNowrapBlocks === true;
-    logger.info(nowrapEnabled
+    logger.info(nowrapEnabled || sdwcNowrapActive
       ? "Received SDWC-END-NOWRAP"
       : "Received SDWC-END-NOWRAP (ignored: sdwcNowrapBlocks disabled)");
-    if (!nowrapEnabled) return;
     if (sdwcNowrapActive) {
       resetSdwcNowrapState();
       return;
     }
+    if (!nowrapEnabled) return;
 
     logger.warn("Received SDWC-END-NOWRAP without an active nowrap block");
   };
 
   const getOutputTarget = () => {
-    if (sdwcNowrapActive && activeSdwcNowrapBlock && !client.buffer.contains(activeSdwcNowrapBlock)) {
+    if (sdwcNowrapActive && activeSdwcNowrapBlock) {
+      if (client.preferences?.sdwcNowrapBlocks === true && client.buffer.contains(activeSdwcNowrapBlock)) {
+        return activeSdwcNowrapBlock;
+      }
       resetSdwcNowrapState();
     }
-
-    return sdwcNowrapActive && activeSdwcNowrapBlock
-      ? activeSdwcNowrapBlock
-      : client.buffer;
+    return client.buffer;
   };
 
   const appendOutputSegment = (rawSegment) => {

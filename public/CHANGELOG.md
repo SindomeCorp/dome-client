@@ -51,6 +51,7 @@ All notable changes to this project will be documented in this file.
 - Keep errors from a discarded output selection from appearing after selecting different text.
 - Save the full value entered in a numeric Options field, including scientific notation, so a scrollback limit such as `1e2` keeps 100 lines.
 - Keep numeric URL fragments intact in the legacy output renderer without changing nearby object references.
+- Stop grouping new legacy output when Mobile Friendly Text Wrap is turned off during a nowrap block.
 
 ## 2026-11-27
 

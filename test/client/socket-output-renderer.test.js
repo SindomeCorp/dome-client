@@ -58,7 +58,14 @@ test("preview controls use pathname extensions in both automatic and collapsed m
     client.preferences.imagePreview = expanded;
     client.buffer.innerHTML = "";
     renderer.appendOutputSegment("https://example.com/photo.JPEG?size=400 https://example.com/image.webp#preview https://example.com/art.SVG?size=400#art https://example.com/view?file=photo.png https://jpg.example.com/page ftp://example.com/file.png");
-    assert.equal(client.buffer.querySelectorAll("i[data-image-url]").length, 3);
+    const controls = [...client.buffer.querySelectorAll("i[data-image-url]")];
+    assert.equal(controls.length, 3);
+    assert.ok(controls.every((control) => control.classList.contains(expanded ? "icon-chevron-down" : "icon-chevron-up")));
+    for (const control of controls) {
+      const slot = control.nextElementSibling;
+      assert.equal(slot?.id, "s" + control.dataset.imageId);
+      assert.equal(slot?.contains(controls.at(-1)), false);
+    }
     assert.equal(client.buffer.querySelectorAll("img").length, expanded ? 3 : 0);
     if (expanded) assert.equal(client.buffer.querySelector("img").getAttribute("src"), "https://example.com/photo.JPEG?size=400");
   }
@@ -69,10 +76,11 @@ test("expanded legacy video and YouTube previews use their respective media and 
   const client = createClient();
   client.preferences.imagePreview = true;
   const movie = "https://fixture.invalid/movie.mp4";
-  const videoPage = "https://www.youtube.com/watch?v=fixtureclip";
-  client.parseYouTubeID = (url) => url === videoPage ? "fixtureclip" : null;
-  let tick = 50;
-  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t), nowMs: () => tick++ });
+  const videoPage = "http://www.youtube.com/watch?v=fixtureclip";
+  const parseYouTube = t.mock.method(client, "parseYouTubeID", (url) => url === videoPage ? "fixtureclip" : null);
+  let random = 1;
+  t.mock.method(Math, "random", () => random++ / 10);
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t), nowMs: () => 50 });
   for (const [bufferWidth, previewWidth] of [[320, 300], [900, 560]]) {
     Object.defineProperty(client.buffer, "clientWidth", { configurable: true, value: bufferWidth });
     client.buffer.replaceChildren();
@@ -96,6 +104,9 @@ test("expanded legacy video and YouTube previews use their respective media and 
     assert.deepEqual(controls.map((control) => control.dataset.imageUrl), [movie, videoPage]);
     assert.ok(controls.every((control) => control.classList.contains("icon-chevron-down")));
   }
+  parseYouTube.mock.resetCalls();
+  renderer.appendOutputSegment("ftp://fixture.invalid/redirect?target=https://www.youtube.com/watch?v=fixtureclip");
+  assert.equal(parseYouTube.mock.callCount(), 0);
 });
 
 test("legacy socket output preserves URL fragments beside styled object references", (t) => {
@@ -116,8 +127,8 @@ test("legacy socket output preserves URL fragments beside styled object referenc
 
 test("wrapLinesToDivs preserves blank output lines without trailing blank", () => {
   assert.equal(
-    wrapLinesToDivs("one\n\n<span style=\"color:red\"></span>\ntwo\n"),
-    "<div>one</div><div><br></div><div><br></div><div>two</div>"
+    wrapLinesToDivs("one\n\n<span style=\"color:red\"></span>\n   \ntwo\n"),
+    "<div>one</div><div><br></div><div><br></div><div><br></div><div>two</div>"
   );
 });
 
@@ -181,6 +192,41 @@ test("socket output renderer routes nowrap output into marker block", (t) => {
     "<div class=\"sdwc-nowrap-block\"><div>inside</div></div><div>outside</div>"
   );
   assert.equal(logger.info.mock.callCount(), 2);
+});
+
+test("legacy nowrap stops grouping output when the preference is disabled", (t) => {
+  setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  const logger = createLogger(t);
+  const renderer = createSocketOutputRenderer({ client, logger });
+  renderer.startSdwcNowrapBlock();
+  renderer.appendOutputSegment("ordinary\n");
+  renderer.endSdwcNowrapBlock();
+  assert.equal(client.buffer.querySelector(".sdwc-nowrap-block"), null);
+  assert.deepEqual(logger.info.mock.calls.map(({ arguments: args }) => args[0]), [
+    "Received SDWC-START-NOWRAP (ignored: sdwcNowrapBlocks disabled)",
+    "Received SDWC-END-NOWRAP (ignored: sdwcNowrapBlocks disabled)"
+  ]);
+
+  client.preferences.sdwcNowrapBlocks = true;
+  renderer.startSdwcNowrapBlock();
+  renderer.appendOutputSegment("first block\n");
+  client.preferences.sdwcNowrapBlocks = false;
+  renderer.appendOutputSegment("after disable, before end\n");
+  renderer.endSdwcNowrapBlock();
+  assert.equal(client.buffer.querySelector(".sdwc-nowrap-block").textContent, "first block");
+
+  client.preferences.sdwcNowrapBlocks = true;
+  renderer.startSdwcNowrapBlock();
+  renderer.appendOutputSegment("second block\n");
+  client.preferences.sdwcNowrapBlocks = false;
+  renderer.endSdwcNowrapBlock();
+  client.preferences.sdwcNowrapBlocks = true;
+  renderer.appendOutputSegment("after end and re-enable\n");
+  assert.deepEqual([...client.buffer.children].map((node) => node.textContent), [
+    "ordinary", "first block", "after disable, before end", "second block", "after end and re-enable"
+  ]);
+  assert.deepEqual(logger.warn.mock.calls, []);
 });
 
 test("socket output renderer preserves spaces inside nowrap output", (t) => {
@@ -256,6 +302,70 @@ test("socket output renderer handles alert strings, hostnames, nowrap warnings, 
   assert.equal(client.alert.tone.play.mock.callCount(), 1);
   assert.equal(client.windowAlert.mock.callCount(), 1);
   assert.equal(logger.warn.mock.callCount(), 3);
+});
+
+test("legacy rendering resets host matching and keeps unlimited scrollback", (t) => {
+  setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t) });
+  const hosts = "[host=192.0.2.1] [host=192.0.2.1] [HOST=example.invalid] [host=example.invalid] [host=local]";
+  renderer.appendOutputSegment(hosts + "\n");
+  renderer.appendOutputSegment("second row\n");
+  assert.equal(renderer.appendOutputSegment(""), 2);
+  assert.equal(renderer.pruneBuffer(), 2);
+  assert.equal(client.buffer.firstElementChild.textContent, "192.0.2.1 192.0.2.1 example.invalid example.invalid local");
+  assert.deepEqual([...client.buffer.querySelectorAll("a")].map((link) => link.getAttribute("href")), [
+    "https://whatismyipaddress.com/ip/192.0.2.1",
+    "https://whatismyipaddress.com/ip/192.0.2.1",
+    "https://whatismyipaddress.com/hostname-ip?DOMAINNAME=example.invalid",
+    "https://whatismyipaddress.com/hostname-ip?DOMAINNAME=example.invalid"
+  ]);
+  assert.equal(client.buffer.lastElementChild.textContent, "second row");
+  renderer.renderOutputSegment("\u001b[31mcolored");
+  renderer.resetAnsiRendererState();
+  assert.equal(renderer.renderOutputSegment("plain"), "plain");
+});
+
+test("socket output delegates block and history operations to the virtual renderer", (t) => {
+  setupDom(t, "<div id=\"buffer\"><div>legacy sentinel</div></div>");
+  const client = createClient();
+  const logger = createLogger(t);
+  const output = client.outputWindows = {
+    startBlock: t.mock.fn(), endBlock: t.mock.fn(), appendRuns: t.mock.fn(), prune: t.mock.fn(),
+    history: { length: 25 }
+  };
+  const renderer = createSocketOutputRenderer({ client, logger });
+  renderer.startSdwcNowrapBlock();
+  assert.equal(renderer.appendOutputSegment("\u001b[31mplain run"), 25);
+  renderer.endSdwcNowrapBlock();
+  assert.equal(renderer.appendOutputSegment(""), 25);
+  assert.equal(renderer.pruneBuffer(), 25);
+  assert.equal(output.startBlock.mock.callCount(), 1);
+  assert.equal(output.endBlock.mock.callCount(), 1);
+  assert.equal(output.appendRuns.mock.callCount(), 2);
+  const [runs] = output.appendRuns.mock.calls[0].arguments;
+  assert.deepEqual(runs.map((run) => run.text), ["plain run"]);
+  assert.ok(runs[0].classes.includes("xterm256-Red"));
+  assert.equal(output.prune.mock.callCount(), 1);
+  assert.equal(client.buffer.textContent, "legacy sentinel");
+  assert.equal(logger.info.mock.callCount(), 0);
+});
+
+test("disabled or incomplete alerts leave output visible without requesting attention", (t) => {
+  setupDom(t, "<div id=\"buffer\"></div>");
+  const client = createClient();
+  const play = t.mock.fn();
+  client.windowAlert = t.mock.fn();
+  const renderer = createSocketOutputRenderer({ client, logger: createLogger(t) });
+  for (const alert of [undefined, { active: false, pattern: "danger" }, { active: true, pattern: null }]) {
+    client.alert = alert && { ...alert, tone: { play } };
+    renderer.appendOutputSegment("danger null\n");
+  }
+  client.alert = { active: true, pattern: /^$/, tone: { play } };
+  assert.equal(renderer.appendOutputSegment(""), 3);
+  assert.deepEqual([...client.buffer.children].map((row) => row.textContent), ["danger null", "danger null", "danger null"]);
+  assert.equal(play.mock.callCount(), 0);
+  assert.equal(client.windowAlert.mock.callCount(), 0);
 });
 
 test("word alerts match visible text split by ANSI and ignore generated styling", (t) => {

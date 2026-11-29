@@ -311,6 +311,25 @@ test("real legacy output preserves numeric link fragments and nearby references"
   await expect(output.locator("img")).toHaveCount(0);
   await preview.click();
   await expect(output.locator("img")).toHaveAttribute("src", link);
+
+  const setWrap = async (name) => {
+    await page.locator("#button-client-options").click();
+    await page.locator("#sdwcnowrap-option").getByRole("button", { name, exact: true }).click();
+    await page.locator("#button-client-options-close").click();
+  };
+  await setWrap("Yes");
+  await page.request.post("/fixture/data", {
+    data: { text: "#$# SDWC-START-NOWRAP\r\ninside the block\r\n" }
+  });
+  const block = output.locator(".sdwc-nowrap-block");
+  await expect(block).toHaveText("inside the block");
+  await setWrap("No");
+  await page.request.post("/fixture/data", {
+    data: { text: "plain while disabled\r\n#$# SDWC-END-NOWRAP\r\nplain after end\r\n" }
+  });
+  await expect(output).toContainText("plain after end");
+  await expect(block).toHaveText("inside the block");
+  await expect(output.locator(":scope > div").filter({ hasText: /^plain while disabled$/ })).toBeVisible();
 });
 
 test("docked and detached output keep named keyboard regions and list positions", async ({ page }) => {
