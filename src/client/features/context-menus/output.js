@@ -85,6 +85,7 @@ export function bindContextOutput({ controller, client, element, win }) {
   }
   function available(action) {
     try {
+      if (action.type === "command-draft") return client.inputReader?.isConnected === true;
       return action.type === "game-command" || (action.action === "clipboard.copy"
         ? typeof win.navigator.clipboard?.writeText === "function" : typeof client.openIDE === "function");
     } catch { return false; }
@@ -243,7 +244,8 @@ export function bindContextOutput({ controller, client, element, win }) {
             if (itemContext.row && !itemContext.row.isConnected) throw new Error("Output changed; open the menu again.");
             const result = controller.activate(item, itemContext);
             Promise.resolve(result).catch((error) => controller.report(error.message));
-            close(true);
+            // A command draft already handed focus to the command input.
+            close(item.type !== "command-draft");
           } catch (error) { controller.report(error.message); close(true); }
         });
         container.append(button);

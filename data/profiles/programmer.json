@@ -30,6 +30,18 @@
           "template": "@list ${object}:${verb}"
         },
         {
+          "id": "rename",
+          "label": "@rename",
+          "type": "command-draft",
+          "template": "@rename ${object}:${verb} to \"${cursor}\""
+        },
+        {
+          "id": "copy-verb",
+          "label": "@copy",
+          "type": "command-draft",
+          "template": "@copy ${object}:${verb} to ${cursor}"
+        },
+        {
           "id": "command-1",
           "label": "@show",
           "type": "game-command",

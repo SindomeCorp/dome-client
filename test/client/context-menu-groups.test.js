@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { buildContextGroups } from "../../src/shared/context-menu-groups.js";
-import { validateContextMenus, compileContextRules, matchContextRules, interpolateCommand, parseCommandTemplate } from "../../src/shared/context-menus.js";
+import { validateContextMenus, compileContextRules, matchContextRules, interpolateCommand, interpolateCommandDraft, parseCommandTemplate } from "../../src/shared/context-menus.js";
 
 async function config(id = "programmer") {
   return JSON.parse(await readFile(new URL("../../data/profiles/" + id + ".json", import.meta.url), "utf8"));
@@ -30,6 +30,27 @@ test("compound contexts bind each full numeric/symbolic target and reuse all own
     const plain = matchContextRules("#123", rules)[0];
     assert.equal(buildContextGroups(snapshot, id, plain).length, 1);
   }
+});
+
+test("command drafts use the same typed references and an optional inline caret marker", async () => {
+  const value = await config();
+  const snapshot = validateContextMenus(value);
+  const rule = snapshot.rules.get("programmer-verb");
+  const rename = rule.actions.find(({ id }) => id === "rename");
+  for (const object of ["#123", "$object"]) {
+    const command = "@rename " + object + ":inspect to \"\"";
+    assert.deepEqual(interpolateCommandDraft(rename, rule, { object, verb: "inspect" }), { command, caret: command.length - 1 });
+    const copy = rule.actions.find(({ id }) => id === "copy-verb");
+    const copyCommand = "@copy " + object + ":inspect to ";
+    assert.deepEqual(interpolateCommandDraft(copy, rule, { object, verb: "inspect" }), { command: copyCommand, caret: copyCommand.length });
+  }
+  const plainDraft = { type: "command-draft", segments: parseCommandTemplate("look ${object}", rule.captures, { allowCursor: true }) };
+  assert.deepEqual(interpolateCommandDraft(plainDraft, rule, { object: "#123", verb: "inspect" }), { command: "look #123", caret: 9 });
+  assert.throws(() => interpolateCommandDraft(rename, rule, { object: "#123\n@quit", verb: "inspect" }), /invalid typed capture/);
+  assert.throws(() => parseCommandTemplate("say \"${cursor}${cursor}\"", {}, { allowCursor: true }), /at most one cursor marker/);
+  assert.throws(() => parseCommandTemplate("say \"${cursor}\"", {}), /declared/);
+  value.profiles[0].selectionActions.push({ id: "draft", type: "command-draft", label: "Draft", template: "say test" });
+  assert.throws(() => validateContextMenus(value), /commands require token captures, never a selection/);
 });
 
 test("context composition uses typed captures without matching the related regex again", async () => {
