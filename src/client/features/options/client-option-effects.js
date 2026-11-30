@@ -59,14 +59,16 @@ export function createClientOptionEffects({
     },
     broadSearch() {
       if (!client.preferences.commandSuggestions) return;
-      client.inputReader?.commandSuggestions("destroy");
+      client.inputReader?.commandSuggestions?.("destroy");
       setupCommandSuggestions();
     },
     commandSuggestions() {
       if (client.preferences.commandSuggestions) {
         setupCommandSuggestions();
+      } else if (client.clearAutoComplete) {
+        client.clearAutoComplete();
       } else {
-        client.inputReader?.commandSuggestions("destroy");
+        client.inputReader?.commandSuggestions?.("destroy");
       }
     },
     autoScroll() {

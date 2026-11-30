@@ -1,5 +1,5 @@
 import * as replacements from "./replacements.js";
-import { createAnsiRenderer } from "./ansi-renderer.js";
+import { createAnsiRenderer, renderAnsiRunHtml } from "./ansi-renderer.js";
 import { getPreviewMedia } from "./media-url.js";
 
 function defaultNowMs() {
@@ -32,9 +32,17 @@ export function createSocketOutputRenderer({
   let sdwcNowrapActive = false;
   let activeSdwcNowrapBlock = null;
 
+  const highlightReferences = (text) => text
+    .replace(/(\#\d+\b)/g, "<span class=\"all-copy\">$1</span>")
+    .replace(/(\$\w*)/g, "<span class=\"all-copy\">$1</span>");
+
   const linkifyUrlsWithPreview = (segment) => {
-    return segment.replace(replacements.urlRegex, function (raw) {
-      const url = raw;
+    let result = "";
+    let offset = 0;
+    // Highlight only text outside the links so fragments stay intact in their attributes and labels.
+    for (const match of segment.matchAll(replacements.urlRegex)) {
+      const [url] = match;
+      result += highlightReferences(segment.slice(offset, match.index));
       const media = getPreviewMedia(url);
       const isVideo = media?.type === "video";
       const ytId = /^https?:\/\//i.test(url) ? client.parseYouTubeID(url) : false;
@@ -61,8 +69,10 @@ export function createSocketOutputRenderer({
         }
         out += "</span>";
       }
-      return out;
-    });
+      result += out;
+      offset = match.index + url.length;
+    }
+    return result + highlightReferences(segment.slice(offset));
   };
 
   const linkifyHosts = (segment) => {
@@ -80,22 +90,16 @@ export function createSocketOutputRenderer({
     });
   };
 
-  const renderOutputSegment = (rawSegment) => {
-    let outputSegment = ansiRenderer.renderChunk(rawSegment);
-
-    outputSegment = linkifyUrlsWithPreview(outputSegment);
-    outputSegment = linkifyHosts(outputSegment);
-    outputSegment = outputSegment.replace(/(\#\d+\b)/g, "<span class=\"all-copy\">$1</span>");
-    outputSegment = outputSegment.replace(/(\$\w*)/g, "<span class=\"all-copy\">$1</span>");
-
-    return outputSegment;
+  const renderOutputRuns = (runs) => {
+    const html = runs.map(renderAnsiRunHtml).join("");
+    return linkifyHosts(linkifyUrlsWithPreview(html));
   };
 
   const triggerAlertIfMatched = (outputSegment) => {
     if (!client.alert || !client.alert.active || client.alert.pattern == null) return;
 
     const pattern = client.alert.pattern;
-    let matched = false;
+    let matched;
     if (pattern instanceof RegExp) {
       const flags = pattern.flags.includes("i") ? pattern.flags : pattern.flags + "i";
       matched = new RegExp(pattern.source, flags).test(outputSegment);
@@ -149,40 +153,39 @@ export function createSocketOutputRenderer({
       return;
     }
     const nowrapEnabled = client.preferences?.sdwcNowrapBlocks === true;
-    logger.info(nowrapEnabled
+    logger.info(nowrapEnabled || sdwcNowrapActive
       ? "Received SDWC-END-NOWRAP"
       : "Received SDWC-END-NOWRAP (ignored: sdwcNowrapBlocks disabled)");
-    if (!nowrapEnabled) return;
     if (sdwcNowrapActive) {
       resetSdwcNowrapState();
       return;
     }
+    if (!nowrapEnabled) return;
 
     logger.warn("Received SDWC-END-NOWRAP without an active nowrap block");
   };
 
   const getOutputTarget = () => {
-    if (sdwcNowrapActive && activeSdwcNowrapBlock && !client.buffer.contains(activeSdwcNowrapBlock)) {
+    if (sdwcNowrapActive && activeSdwcNowrapBlock) {
+      if (client.preferences?.sdwcNowrapBlocks === true && client.buffer.contains(activeSdwcNowrapBlock)) {
+        return activeSdwcNowrapBlock;
+      }
       resetSdwcNowrapState();
     }
-
-    return sdwcNowrapActive && activeSdwcNowrapBlock
-      ? activeSdwcNowrapBlock
-      : client.buffer;
+    return client.buffer;
   };
 
   const appendOutputSegment = (rawSegment) => {
+    if (!client.outputWindows && !rawSegment) return client.buffer.childNodes.length;
+
+    const runs = ansiRenderer.renderRuns(rawSegment);
+    triggerAlertIfMatched(runs.map((run) => run.text).join(""));
     if (client.outputWindows) {
-      const runs = ansiRenderer.renderRuns(rawSegment);
-      triggerAlertIfMatched(runs.map((run) => run.text).join(""));
       client.outputWindows.appendRuns(runs);
       return client.outputWindows.history.length;
     }
-    if (!rawSegment) return client.buffer.childNodes.length;
 
-    const outputSegment = renderOutputSegment(rawSegment);
-    triggerAlertIfMatched(outputSegment);
-    getOutputTarget().insertAdjacentHTML("beforeend", wrapLinesToDivs(outputSegment));
+    getOutputTarget().insertAdjacentHTML("beforeend", wrapLinesToDivs(renderOutputRuns(runs)));
 
     return client.buffer.childNodes.length;
   };
@@ -208,7 +211,7 @@ export function createSocketOutputRenderer({
     appendOutputSegment,
     endSdwcNowrapBlock,
     pruneBuffer,
-    renderOutputSegment,
+    renderOutputSegment: (rawSegment) => renderOutputRuns(ansiRenderer.renderRuns(rawSegment)),
     resetAnsiRendererState: () => ansiRenderer.resetState(),
     resetSdwcNowrapState,
     startSdwcNowrapBlock

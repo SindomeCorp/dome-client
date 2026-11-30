@@ -197,6 +197,7 @@ function bindSavedUserMenu({
       win.location.reload();
     } else if (command === "newChar") {
       const newName = win.prompt("What is your character name?");
+      if (newName === null) return;
       readyUser(newName, "");
       passwordField.focus();
     }
@@ -206,10 +207,10 @@ function bindSavedUserMenu({
 function bindPickerToggle({ doc, usernamePicker, usernamePickerToggle }) {
   if (!usernamePickerToggle) return;
   const pickerMenu = usernamePicker.querySelector(".dropdown-menu");
-  const closeMenu = () => {
+  const closeMenu = ({ restoreFocus = true } = {}) => {
     usernamePicker.classList.remove("open");
     usernamePickerToggle.setAttribute("aria-expanded", "false");
-    usernamePickerToggle.focus();
+    if (restoreFocus) usernamePickerToggle.focus();
     doc.removeEventListener("keydown", onKeydown);
     doc.removeEventListener("click", onDocClick);
   };
@@ -220,7 +221,7 @@ function bindPickerToggle({ doc, usernamePicker, usernamePickerToggle }) {
   };
   const onDocClick = (event) => {
     if (!usernamePicker.contains(event.target)) {
-      closeMenu();
+      closeMenu({ restoreFocus: false });
     }
   };
   usernamePickerToggle.setAttribute("aria-expanded", "false");

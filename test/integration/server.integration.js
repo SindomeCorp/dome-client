@@ -193,10 +193,12 @@ test("integration: editor route resolves known types and falls back unknown to b
 
   const note = await http.get("/editor/note-viewer/").expect(200);
   assert.match(note.text, /class="editor note-popup"/);
+  assert.match(note.text, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
 
   const fallback = await http.get("/editor/not-a-real-editor/").expect(200);
   assert.match(fallback.text, /class="basic-textarea"/);
   assert.doesNotMatch(fallback.text, /id="verb-editor-holder"/);
+  assert.doesNotMatch(fallback.text, /<meta name="viewport"/);
 
   const readonly = await http.get("/editor/basic-readonly/").expect(200);
   assert.match(readonly.text, /READ-ONLY/);
@@ -488,10 +490,9 @@ test("integration: status endpoint maps timeout-like upstream failure to degrade
   nock.disableNetConnect();
   nock.enableNetConnect("127.0.0.1");
 
-  nock("http://status.test")
-    .persist()
+  const upstream = nock("http://status.test")
     .get("/moo/status/")
-    .replyWithError({ code: "ETIMEOUT", message: "status timed out" });
+    .replyWithError(Object.assign(new Error("status timed out"), { code: "ETIMEDOUT" }));
 
   const { baseUrl } = await bootServer(t);
   const { refreshStatus } = await import("../../src/controllers/status.js");
@@ -499,7 +500,8 @@ test("integration: status endpoint maps timeout-like upstream failure to degrade
   await refreshStatus();
   const res = await http.get("/moo/status/").expect(200);
   assert.equal(res.body.state, "SITE_DOWN");
-  assert.match(String(res.body.message || ""), /status service/i);
+  assert.match(res.body.message, /status service took too long to respond/i);
+  upstream.done();
 });
 
 test("integration: status endpoint transitions ok to degraded and recovers to ok", async (t) => {
@@ -621,7 +623,7 @@ test("integration: health endpoint response schema stays stable", async (t) => {
 
   mockStatusOk();
 
-  const { baseUrl } = await bootServer(t);
+  const { baseUrl, runtime } = await bootServer(t);
   const http = request(baseUrl);
   const res = await http.get("/health/").expect(200);
 
@@ -637,13 +639,17 @@ test("integration: health endpoint response schema stays stable", async (t) => {
   assert.equal(typeof res.body.cpuLoad["5m"], "number");
   assert.equal(typeof res.body.cpuLoad["15m"], "number");
   assert.ok(!Number.isNaN(Date.parse(res.body.lastRestart)));
+  runtime.app.set("appStartTime", new Date(NaN));
+  const fallback = await http.get("/health/").expect(200);
+  const expectedRestart = Date.now() - process.uptime() * 1000;
+  assert.ok(Math.abs(Date.parse(fallback.body.lastRestart) - expectedRestart) < 1000);
 });
 
 test("integration: website login network failure sets session error and redirects", async (t) => {
   nock.disableNetConnect();
   nock.enableNetConnect("127.0.0.1");
 
-  nock("http://remoteauth.test")
+  const upstream = nock("http://remoteauth.test")
     .post("/session/authenticate/")
     .replyWithError("upstream unavailable");
 
@@ -654,22 +660,25 @@ test("integration: website login network failure sets session error and redirect
 
   const loginResponse = await agent
     .post("/website-login/")
+    .timeout({ deadline: 5000 })
     .type("form")
     .send({ email: "player@test", pass: "secret" })
     .expect(302);
   assert.equal(loginResponse.headers.location, "/");
 
   const home = await agent.get("/").expect(200);
-  assert.match(home.text, /upstream unavailable/i);
+  assert.match(home.text, /fetch failed/i);
+  assert.doesNotMatch(home.text, /Play As/i);
+  upstream.done();
 });
 
 test("integration: website login timeout-like upstream failure sets session error and redirects", async (t) => {
   nock.disableNetConnect();
   nock.enableNetConnect("127.0.0.1");
 
-  nock("http://remoteauth.test")
+  const upstream = nock("http://remoteauth.test")
     .post("/session/authenticate/")
-    .replyWithError({ code: "ETIMEDOUT", message: "request timed out" });
+    .replyWithError(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
 
   mockStatusOk();
 
@@ -678,13 +687,16 @@ test("integration: website login timeout-like upstream failure sets session erro
 
   const loginResponse = await agent
     .post("/website-login/")
+    .timeout({ deadline: 5000 })
     .type("form")
     .send({ email: "player@test", pass: "secret" })
     .expect(302);
   assert.equal(loginResponse.headers.location, "/");
 
   const home = await agent.get("/").expect(200);
+  assert.match(home.text, /fetch failed/i);
   assert.doesNotMatch(home.text, /Play As/i);
+  upstream.done();
 });
 
 test("integration: website login malformed upstream responses set session errors and redirect", async (t) => {

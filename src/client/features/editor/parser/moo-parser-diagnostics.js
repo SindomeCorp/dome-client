@@ -18,10 +18,16 @@ export function attachMooParserDiagnostics(editor, parser, options = {}) {
   let timer = null;
   let sequence = 0;
   let active = true;
+  let hasAnnotations = false;
 
-  const requestParse = () => {
+  const applyAnnotations = (annotations) => {
+    hasAnnotations = annotations.length > 0;
+    session.setAnnotations(annotations);
+    options.onAnnotations?.(annotations);
+  };
+
+  const requestParse = (id) => {
     if (!active) return;
-    const id = ++sequence;
     worker.postMessage({
       type: "parse",
       id,
@@ -31,18 +37,21 @@ export function attachMooParserDiagnostics(editor, parser, options = {}) {
 
   const scheduleParse = () => {
     clearTimeout(timer);
-    timer = setTimeout(requestParse, PARSE_DEBOUNCE_MS);
+    // An edit invalidates an in-flight reply before its replacement is sent.
+    timer = setTimeout(requestParse, PARSE_DEBOUNCE_MS, ++sequence);
   };
 
   worker.addEventListener("message", (event) => {
     const { id, annotations } = event.data || {};
     if (!active || id !== sequence) return;
-    const nextAnnotations = Array.isArray(annotations) ? annotations : [];
-    session.setAnnotations(nextAnnotations);
-    options.onAnnotations?.(nextAnnotations);
+    applyAnnotations(Array.isArray(annotations) ? annotations : []);
   });
 
-  const handleChange = () => scheduleParse();
+  const handleChange = () => {
+    scheduleParse();
+    // Display and Save checks must stop using diagnostics for the previous text.
+    if (hasAnnotations) applyAnnotations([]);
+  };
   editor.on("change", handleChange);
   scheduleParse();
 
@@ -52,8 +61,7 @@ export function attachMooParserDiagnostics(editor, parser, options = {}) {
     if (typeof editor.off === "function") {
       editor.off("change", handleChange);
     }
-    session.setAnnotations([]);
-    options.onAnnotations?.([]);
+    applyAnnotations([]);
     worker.terminate();
   };
 }

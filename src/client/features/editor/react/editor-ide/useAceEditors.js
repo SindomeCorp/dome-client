@@ -5,7 +5,7 @@ import "../../ace/keybinding-vim.js";
 import "../../ace/mode-moo.js";
 import "ace-builds/src-noconflict/mode-text.js";
 import { getFontFamily } from "../../ace/fonts.js";
-import { configureEditorParser } from "../../ace/editor-options.js";
+import { configureEditorParser, configureEditorTheme } from "../../ace/editor-options.js";
 import { attachMooParserDiagnostics } from "../../parser/moo-parser-diagnostics.js";
 import {
   getDefinitionTargetAtPosition,
@@ -83,7 +83,7 @@ export function useAceEditors({
     });
   }, [wordWrap]);
 
-  const setEditorRef = (id, node, content, command, commandTarget = "") => {
+  const setEditorRef = (id, node, content, command, commandTarget = "", contextScratch = false) => {
     if (!node || editors.current[id]) return;
     if (typeof ace?.edit !== "function") return;
 
@@ -93,7 +93,7 @@ export function useAceEditors({
     const editingObjectId = getEditingObjectId(command, commandTarget);
     const lineLimit = getLineLimit(command, lineLimits);
 
-    if (editorTheme) ed.setTheme(`ace/theme/${editorTheme}`);
+    configureEditorTheme(ed, editorTheme);
     if (isProgram) {
       configureEditorParser(ed, editorParser);
     } else {
@@ -111,6 +111,20 @@ export function useAceEditors({
       diagnostics.current[id] = attachMooParserDiagnostics(ed, editorParser, {
         onAnnotations: (annotations) => {
           parserAnnotations.current[id] = annotations;
+        }
+      });
+    }
+    if (lineLimit) {
+      ed.commands.on("exec", (event) => {
+        const { name } = event.command;
+        const text = name === "paste" ? event.args?.text : name === "insertstring" ? event.args : null;
+        if (typeof text !== "string" || ed.inMultiSelectMode) return;
+        const addedLines = text.match(/\r\n|\r|\n/g)?.length ?? 0;
+        if (!addedLines) return;
+        const { start, end } = ed.getSelectionRange();
+        // Reject before Ace records an undo group that could be replayed.
+        if (session.getLength() + addedLines - (end.row - start.row) > lineLimit) {
+          event.preventDefault();
         }
       });
     }
@@ -146,7 +160,12 @@ export function useAceEditors({
       const editCommand = formatOpenReferenceCommand(target, { openParent: ideEditOpenParent });
       if (editCommand) emitInput(editCommand);
     });
+    const clearHover = () => {
+      onHoverOverlayClear(id);
+      pendingOverlayKey.current = "";
+    };
     ed.on("mousemove", (event) => {
+      if (contextScratch) return;
       if (!ideHoverOverlaysEnabled) return;
       const pos = event?.getDocumentPosition?.();
       const domEvent = event?.domEvent;
@@ -155,8 +174,7 @@ export function useAceEditors({
       const target = resolveThisReference(getDefinitionTargetAtPosition(line, pos.column), editingObjectId);
       const parsed = splitReferenceTarget(target);
       if (!parsed) {
-        onHoverOverlayClear(id);
-        pendingOverlayKey.current = "";
+        clearHover();
         return;
       }
       const key = `${parsed.objectId}::${parsed.itemName}`;
@@ -179,10 +197,8 @@ export function useAceEditors({
         : formatPropertyOverlayCommand(parsed.objectId, parsed.itemName);
       emitInput(overlayCommand);
     });
-    ed.on("mouseout", () => {
-      onHoverOverlayClear(id);
-      pendingOverlayKey.current = "";
-    });
+    node.addEventListener("mouseleave", clearHover);
+    ed.on("destroy", () => node.removeEventListener("mouseleave", clearHover));
     editors.current[id] = ed;
   };
 

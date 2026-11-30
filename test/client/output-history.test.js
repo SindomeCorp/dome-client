@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { OutputHistory, recordText, splitRunsIntoLines } from "../../src/client/features/output-windows/history.js";
 import { copyOutputSelection } from "../../src/client/features/output-windows/selection.js";
 import { HeightIndex } from "../../src/client/features/output-windows/height-index.js";
+import { SearchResults } from "../../src/client/features/output-windows/search-results.js";
 import { createAnsiRenderer } from "../../src/client/features/terminal/ansi-renderer.js";
 import { exportSnapshot, searchSnapshot } from "../../src/client/features/output-windows/history-tools.js";
 import { normalizeOutputWindows, outputWindowDefaults, validateOutputRule } from "../../src/shared/output-windows.js";
-import { createInputQueue, forEachChunked } from "../../src/client/features/output-windows/work-queue.js";
+import { abortable, createInputQueue, forEachChunked } from "../../src/client/features/output-windows/work-queue.js";
 
 const runs = (text) => [{ text, classes: [], inlineStyles: [] }];
 
@@ -100,16 +101,75 @@ test("height index supports measured rows, offsets, pruning and compaction", () 
   assert.equal(index.prefix(2), 50);
   assert.equal(index.indexOfId(9000), 8999);
   assert.equal(index.indexOfId(10001), -1);
+  const backingRows = index.rows;
+  index.prune(4500);
+  assert.ok(index.rows === backingRows, "keep the backing array while most rows are still retained");
   index.prune(7000);
   assert.equal(index.length, 3001);
   assert.equal(index.total, 30_010);
   assert.equal(index.at(0).id, 7000);
+  assert.ok(index.rows.length <= index.length * 2, "mostly pruned scrollback releases its backing row slots");
   assert.equal(index.offsetIndex(1e9), 3000);
   index.measure(-1, 20);
   index.measure(0, 0);
   assert.equal(index.total, 30_010);
   index.prune(10001);
   assert.equal(index.offsetIndex(0), 0);
+});
+
+test("height index keeps offsets relative to live scrollback after partial pruning", () => {
+  const index = new HeightIndex();
+  const checkLayout = (rows) => {
+    assert.equal(index.length, rows.length);
+    let top = 0;
+    for (const [position, [id, height]] of rows.entries()) {
+      assert.equal(index.at(position).id, id);
+      assert.equal(index.indexOfId(id), position);
+      assert.equal(index.prefix(position), top);
+      assert.equal(index.offsetIndex(top), position);
+      assert.equal(index.offsetIndex(top + height - 0.25), position);
+      top += height;
+    }
+    assert.equal(index.prefix(rows.length), top);
+    assert.equal(index.total, top);
+    assert.equal(index.offsetIndex(-10), 0);
+    assert.equal(index.offsetIndex(top + 10), rows.length - 1);
+  };
+
+  index.append({ id: 10 }, 21);
+  index.append({ id: 20 }, 7.5);
+  index.append({ id: 40 }, 31);
+  index.append({ id: 80 }, 12);
+  checkLayout([[10, 21], [20, 7.5], [40, 31], [80, 12]]);
+
+  const backingRows = index.rows;
+  index.prune(15);
+  assert.equal(index.indexOfId(10), -1);
+  assert.equal(index.indexOfId(30), -1);
+  index.measure(index.length, 999);
+  index.append({ id: 90 });
+  index.measure(1, 42.5);
+  index.measure(3, 19);
+  checkLayout([[20, 7.5], [40, 42.5], [80, 12], [90, 19]]);
+
+  index.prune(41);
+  assert.ok(index.rows === backingRows, "small prunes advance a cursor without copying the backing array");
+  checkLayout([[80, 12], [90, 19]]);
+});
+
+test("search indexes displayed host text and resolves offsets in that same text", async () => {
+  const history = new OutputHistory();
+  const first = history.append(runs("[host=example.invalid] needle"));
+  const second = history.append([...runs("[ho"), ...runs("st=example.invalid"), ...runs("] needle")]);
+  const snapshot = history.snapshot();
+  const matches = await searchSnapshot(snapshot, "needle");
+  assert.equal(matches.length, 2);
+  assert.deepEqual(matches.at(0), { id: first.id, start: "example.invalid ".length, length: 6 });
+  assert.deepEqual(matches.at(1), { id: second.id, start: "[host=example.invalid] ".length, length: 6 });
+
+  const literal = await searchSnapshot(snapshot, "[host=");
+  assert.equal(literal.length, 1);
+  assert.deepEqual(literal.at(0), { id: second.id, start: 0, length: 6 });
 });
 
 test("search, copy and HTML exports include unmounted history in arrival order", async () => {
@@ -142,6 +202,23 @@ test("search, copy and HTML exports include unmounted history in arrival order",
   await assert.rejects(copyOutputSelection(snapshot, { start: { id: 1, offset: 0 }, end: { id: 4, offset: 11 } }, { signal: controller.signal }), { name: "AbortError" });
 });
 
+test("HTML export preserves each row and nowrap grouping across its batch boundary", async (t) => {
+  const history = new OutputHistory();
+  const group = {};
+  const rows = Array.from({ length: 260 }, (_, i) => i + 1);
+  for (const id of rows) {
+    history.append(runs("row " + id), { group: id >= 254 && id <= 257 ? group : null });
+  }
+  const snapshot = history.snapshot();
+  const client = { preferences: { sdwcNowrapBlocks: true }, parseYouTubeID: () => false };
+  const progress = t.mock.fn();
+  const html = (await exportSnapshot(snapshot, { client, progress })).join("");
+
+  assert.deepEqual([...html.matchAll(/<div>row ([0-9]+)<\/div>/g)].map(([, id]) => Number(id)), rows);
+  assert.match(html, /<div class="sdwc-nowrap-block"><div>row 254<\/div><div>row 255<\/div><div>row 256<\/div><div>row 257<\/div><\/div>/);
+  assert.deepEqual(progress.mock.calls.map(({ arguments: args }) => args), [[256, 260], [260, 260]]);
+});
+
 test("option normalization rejects malformed rules and preserves disabled feature preferences", () => {
   assert.equal(validateOutputRule({}).rule, undefined);
   assert.equal(validateOutputRule({ id: "x", name: "X", pattern: "[", ignoreCase: false }).rule, undefined);
@@ -163,6 +240,139 @@ test("option normalization rejects malformed rules and preserves disabled featur
   assert.equal(checked.value.custom[0].name, "One");
   assert.equal(checked.value.secondarySize, 85);
   assert.deepEqual(checked.value.selected, ["custom-one"]);
+});
+
+test("controlled input work preserves frame boundaries and yields before queued tasks", async () => {
+  const scheduled = [];
+  const errors = [];
+  let time = 0;
+  let clockReads = 0;
+  const queue = createInputQueue({
+    now: () => {
+      assert.ok(++clockReads <= 20, "the queue must make progress within a frame");
+      return time;
+    },
+    schedule: (callback) => scheduled.push(callback),
+    onError: (error) => errors.push(error)
+  });
+  const runFrame = () => {
+    assert.equal(scheduled.length, 1);
+    clockReads = 0;
+    scheduled.shift()();
+  };
+  const first = "a".repeat(8191) + "\r\n";
+  const second = "\uFEFF" + "b".repeat(8190) + "🙂";
+  const tail = "end";
+  const completed = [];
+  const chunks = [];
+  const context = { stream: "fixture output" };
+  const failure = new Error("broken queued task");
+
+  queue.text("", () => completed.push("empty text"));
+  assert.equal(scheduled.length, 0);
+  queue.text(first + second + tail, (chunk, metadata) => {
+    chunks.push([chunk, metadata]);
+    time += 8;
+    if (chunks.length === 1) queue.task(() => completed.push("reentrant"));
+  }, context);
+  queue.task(() => { throw failure; });
+  queue.task(() => completed.push("scheduled"));
+  queue.idle().then(() => completed.push("idle"));
+
+  for (const expected of [first, second, tail]) {
+    runFrame();
+    assert.deepEqual(chunks.at(-1), [expected, context]);
+    assert.deepEqual(completed, []);
+  }
+  assert.equal(chunks.length, 3);
+  runFrame();
+  await Promise.resolve();
+  assert.deepEqual(errors, [failure]);
+  assert.deepEqual(completed, ["scheduled", "reentrant", "idle"]);
+  assert.equal(scheduled.length, 0);
+
+  queue.task(() => completed.push("cleared task"));
+  queue.idle().then(() => completed.push("idle after clear"));
+  queue.clear();
+  await Promise.resolve();
+  assert.equal(completed.at(-1), "idle after clear");
+  runFrame();
+  assert.equal(completed.at(-1), "idle after clear");
+});
+
+test("default input scheduling defers tasks and idle resolves immediately after draining", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clockReads = 0;
+  const queue = createInputQueue({
+    now: () => {
+      assert.ok(++clockReads <= 20, "a single queued task must finish");
+      return 0;
+    }
+  });
+  const events = [];
+  queue.idle().then(() => events.push("initially idle"));
+  await Promise.resolve();
+  assert.deepEqual(events, ["initially idle"]);
+
+  queue.task(() => events.push("task"));
+  queue.idle().then(() => events.push("drained"));
+  assert.deepEqual(events, ["initially idle"]);
+  t.mock.timers.tick(0);
+  await Promise.resolve();
+  assert.deepEqual(events, ["initially idle", "task", "drained"]);
+
+  queue.idle().then(() => events.push("still idle"));
+  await Promise.resolve();
+  assert.deepEqual(events, ["initially idle", "task", "drained", "still idle"]);
+});
+
+test("controlled chunk work yields at the budget and aborts at completion", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let time = 0;
+  const visited = [];
+  const controller = new AbortController();
+  const reason = new Error("selection changed");
+  const work = forEachChunked(Array.from({ length: 65 }, (_, index) => index), (index) => {
+    visited.push(index);
+    if (index === 63) time = 8;
+    if (index === 64) controller.abort(reason);
+  }, { signal: controller.signal, now: () => time });
+  let settled;
+  work.then(() => { settled = "fulfilled"; }, (error) => { settled = error; });
+  assert.equal(visited.length, 64);
+  assert.equal(settled, undefined);
+  t.mock.timers.tick(0);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(visited.at(-1), 64);
+  assert.equal(settled, reason);
+});
+
+test("abortable output snapshots detach listeners after the underlying operation settles", async (t) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const reason = new Error("snapshot superseded");
+  const original = Promise.withResolvers();
+  const add = t.mock.method(signal, "addEventListener");
+  const remove = t.mock.method(signal, "removeEventListener");
+  assert.equal(abortable(original.promise), original.promise);
+  const result = abortable(original.promise, signal);
+  let settled;
+  result.then((value) => { settled = value; }, (error) => { settled = error; });
+  const [type, listener] = add.mock.calls[0].arguments;
+  assert.equal(type, "abort");
+  assert.equal(typeof listener, "function");
+
+  controller.abort(reason);
+  await Promise.resolve();
+  assert.equal(settled, reason);
+  assert.equal(remove.mock.callCount(), 0);
+  original.resolve("unused snapshot");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(remove.mock.calls[0].arguments, ["abort", listener]);
+  assert.equal(settled, reason);
+  assert.throws(() => abortable(original.promise, signal), (error) => error === reason);
 });
 
 test("input work is ordered, chunked and cancellable; failed tasks do not stop later work", async () => {
@@ -200,7 +410,7 @@ test("input chunk boundaries preserve CRLF and complete Unicode characters", asy
   assert.ok(windows[0].endsWith("\r\n"));
 });
 
-test("ranged snapshots start at the requested chunk and keep stable boundaries across pruning and clear", () => {
+test("ranged snapshots start at the requested chunk and keep stable boundaries across pruning and clear", (t) => {
   const history = new OutputHistory();
   for (let id = 1; id <= 100_000; id++) history.append(runs("row " + id));
   let chunkReads = 0;
@@ -209,13 +419,58 @@ test("ranged snapshots start at the requested chunk and keep stable boundaries a
   const tail = history.snapshot(undefined, 99_999);
   assert.equal(chunkReads, 1);
   assert.deepEqual([...tail].map((record) => record.id), [99_999, 100_000]);
-  history.append(runs("later"));
+  const newest = history.append(runs("later"));
+  const deleteChunk = history.chunks.delete.bind(history.chunks);
+  t.mock.method(history.chunks, "delete", (key) => {
+    assert.ok(history.chunks.has(key), "pruning only deletes existing chunks in this dense history");
+    return deleteChunk(key);
+  });
+  history.prune(newest.id - 255);
+  assert.equal(history.get(256)?.id, 256, "keep the final live row of a partially pruned chunk");
+  history.prune(newest.id - 256);
+  assert.equal(history.get(257)?.id, 257);
+  assert.equal(history.chunks.has(0), false, "crossing the boundary releases the now-empty chunk");
   history.prune(1);
+  assert.equal(history.chunks.size, 1, "pruning releases all complete older chunks");
+  assert.equal(history.get(newest.id), newest);
+  assert.deepEqual([...tail].map((record) => record.id), [99_999, 100_000]);
   history.clear();
   assert.equal(tail.get(100_000).id, 100_000);
   assert.equal(tail.get(100_001), undefined);
   assert.deepEqual([...tail].map((record) => record.id), [99_999, 100_000]);
   assert.deepEqual([...history.snapshot(undefined, 200_000)], []);
+});
+
+test("empty output search does not inspect retained rows", async () => {
+  const snapshot = {
+    [Symbol.iterator]() {
+      assert.fail("empty Find must not walk the output snapshot");
+    }
+  };
+  const matches = await searchSnapshot(snapshot, "");
+  assert.equal(matches.length, 0);
+  assert.equal(matches.at(0), undefined);
+});
+
+test("output Find frees only retired result pages at the page boundary", () => {
+  const firstLive = 1025;
+  const history = new OutputHistory();
+  const matches = new SearchResults("needle", false, (id) => history.get(id));
+  for (let id = 1; id <= firstLive + 1; id++) matches.add(history.append(runs("a needle")).id, 1);
+  const twoPages = matches.byteLength;
+  const retiredPages = [];
+  const drop = matches.pages.delete.bind(matches.pages);
+  matches.pages.delete = (page) => {
+    assert.deepEqual(retiredPages, [], "only the first page can be retired");
+    assert.equal(page, 0, "a live page must never be removed");
+    retiredPages.push(page);
+    return drop(page);
+  };
+  matches.prune(firstLive);
+  assert.deepEqual(retiredPages, [0]);
+  assert.equal(matches.byteLength, twoPages / 2);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(matches.at(0), { id: firstLive, start: 2, length: 6 });
 });
 
 test("common-term Find stores counts per row and resolves navigation offsets on demand", async () => {
@@ -245,4 +500,32 @@ test("common-term Find stores counts per row and resolves navigation offsets on 
   const newest = history.append(runs("e"));
   await matches.append(await searchSnapshot(history.snapshot(undefined, newest.id), "e"));
   assert.deepEqual(matches.at(0), { id: newest.id, start: 0, length: 1 });
+});
+
+test("output search finds literal occurrences in either direction after pruning", async () => {
+  const history = new OutputHistory();
+  const text = "go [X]+ then [x]+ after [X]+";
+  const original = history.append(runs(text));
+  const first = new SearchResults("[X]+", true, (id) => history.get(id));
+  const options = { matchCase: true, getRecord: (id) => history.get(id) };
+
+  // matchAll also verifies that the counting expression can advance globally.
+  assert.deepEqual([...text.matchAll(first.expression())].map((match) => match.index), [3, 24]);
+  const insensitive = new SearchResults("[X]+", false, options.getRecord);
+  assert.deepEqual([...text.matchAll(insensitive.expression())].map((match) => match.index), [3, 13, 24]);
+  first.add(original.id, 2);
+  assert.equal(first.byteLength, 1024 * 2 * Float64Array.BYTES_PER_ELEMENT);
+  assert.equal(first.at(-1), undefined);
+  assert.equal(first.at(2), undefined);
+  assert.deepEqual(first.at(1), { id: original.id, start: 24, length: 4 });
+  assert.deepEqual(first.at(0), { id: original.id, start: 3, length: 4 });
+  assert.deepEqual(first.at(0), { id: original.id, start: 3, length: 4 });
+
+  const next = history.append(runs(text));
+  await first.append(await searchSnapshot(history.snapshot(undefined, next.id), "[X]+", options));
+  history.prune(1);
+  assert.equal(first.at(0), undefined, "a result whose text is no longer retained is skipped");
+  first.prune(next.id);
+  assert.equal(first.length, 2);
+  assert.deepEqual(first.at(0), { id: next.id, start: 3, length: 4 });
 });

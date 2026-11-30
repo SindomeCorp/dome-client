@@ -81,21 +81,13 @@ oop.inherits(Mode, TextMode);
     this.getNextLineIndent = function(state, line, tab) {
         var indent = this.$getIndent(line);
 
-        var tokenizedLine = this.$tokenizer.getLineTokens(line, state);
-        var tokens = tokenizedLine.tokens;
-        var endState = tokenizedLine.state;
-
-        if (tokens.length && tokens[tokens.length-1].type == "comment") {
-            return indent;
-        }
-        
         if (state == "start") {
             var match = line.match(/^\s*(?:if|elseif|else|for|while|try|except|finally|fork)\b/);
             if (match) {
                 indent += tab;
             }
         } else if (state == "doc-start") {
-            if (endState == "start") {
+            if (this.$tokenizer.getLineTokens(line, state).state == "start") {
                 return "";
             }
             var match = line.match(/^\s*(\/?)\*/);
@@ -111,7 +103,7 @@ oop.inherits(Mode, TextMode);
     };
 
     this.checkOutdent = function(state, line, input) {
-        return /^\s*(?:endif|endfor|endwhile|endtry|endfork|elseif|else|except|finally)\b/.test(line + input);
+        return state === "start" && /^\s*(?:endif|endfor|endwhile|endtry|endfork|elseif|else|except|finally)\b/.test(line + input);
     };
 
     this.autoOutdent = function(state, doc, row) {
@@ -141,7 +133,20 @@ oop.inherits(Mode, TextMode);
         var opener = openers[keyword];
         var depth = 0;
 
+        // Ace may not have tokenized every preceding line yet. Reuse its
+        // valid prefix and read the remaining lexical states in order.
+        const firstUnindexed = Math.min(row, doc.bgTokenizer?.currentLine ?? 0);
+        const literalRows = new Set();
+        let state = firstUnindexed > 0 ? doc.getState(firstUnindexed - 1) : "start";
+        for (let lineIndex = firstUnindexed; lineIndex < row; lineIndex++) {
+            const line = doc.getLine(lineIndex);
+            if (state !== "start") literalRows.add(lineIndex);
+            state = this.$tokenizer.getLineTokens(line, state).state;
+        }
+
         for (var i = row - 1; i >= 0; i--) {
+            const inLiteral = i >= firstUnindexed ? literalRows.has(i) : i > 0 && doc.getState(i - 1) !== "start";
+            if (inLiteral) continue;
             var candidate = doc.getLine(i);
             if (candidate == null) continue;
 

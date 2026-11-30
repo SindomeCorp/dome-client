@@ -5,6 +5,7 @@ export function setupOutputOptions(manager) {
   const layout = doc.querySelector("#output-layout");
   if (!layout) return { refresh() {} };
   let editing = null;
+  let testController;
   let activeGroup = "player";
   const groups = ["player", "gm", "coder", "custom"];
   const groupLabels = { player: "Player Filters", gm: "GM Filters", coder: "Coder Filters", custom: "Custom Filters" };
@@ -18,12 +19,17 @@ export function setupOutputOptions(manager) {
   const error = doc.querySelector("#output-rule-error");
   const result = doc.querySelector("#output-rule-test-result");
   const cancel = doc.querySelector("#output-rule-cancel");
+  function clearTestResult() {
+    testController?.abort();
+    testController = null;
+    result.textContent = "";
+  }
   function reset() {
     editing = null;
     form.reset();
     cancel.classList.add("hide");
     doc.querySelector("#output-rule-save").textContent = "Add filter";
-    result.textContent = "";
+    clearTestResult();
     error.textContent = "";
   }
   function read() {
@@ -57,6 +63,8 @@ export function setupOutputOptions(manager) {
       edit.textContent = "Edit";
       edit.setAttribute("aria-label", "Edit " + rule.name);
       edit.addEventListener("click", () => {
+        clearTestResult();
+        error.textContent = "";
         editing = rule.id;
         name.value = rule.name;
         pattern.value = rule.pattern;
@@ -142,6 +150,7 @@ export function setupOutputOptions(manager) {
     manager.updateSettings(layout.value === "single" ? { open: false } : { open: true, position: layout.value });
   });
   cancel.addEventListener("click", reset);
+  form.addEventListener("input", clearTestResult);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!config.customRegexEnabled) return;
@@ -154,11 +163,15 @@ export function setupOutputOptions(manager) {
   });
   doc.querySelector("#output-rule-test").addEventListener("click", async () => {
     if (!config.customRegexEnabled) return;
+    clearTestResult();
     const rule = read();
     if (!rule) return;
     const lines = doc.querySelector("#output-rule-sample").value.replace(/\r\n?/g, "\n").split("\n");
     result.textContent = "Testing…";
-    const matches = await manager.runner.match(lines, [rule]);
+    const controller = testController = new AbortController();
+    const matches = await manager.runner.match(lines, [rule], { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    testController = null;
     result.textContent = lines.map((line, index) => (matches[index] ? "✓ " : "– ") + (index + 1) + ": " + line).join("\n");
   });
   refresh();

@@ -7,9 +7,12 @@ import {
   buildClientOptionState,
   buildPreferenceDefaults,
   getClientOptionStorageKey,
+  getOutputPresentation,
   getPreferenceNameForOptionKey
 } from "../../src/shared/client-options.js";
 import {
+  buildClientOptionsHelp,
+  getClientOptionDefinition,
   parseClientOptionCommandIntent,
   readClientPreferences,
   translateClientOptionName,
@@ -56,6 +59,26 @@ test("readClientPreferences ignores invalid URL params and disabled shortening p
     { key: "dc-toggle-secondaryoutfontsize", value: 9.75 },
     { key: "dc-toggle-shorten", value: false }
   ]);
+});
+
+test("URL preference overrides preserve false and ignore incomplete colors and out-of-range numbers", () => {
+  const stored = new Map([
+    ["dc-toggle-commands", true],
+    ["dc-toggle-inputfontcolor", "#123456"],
+    ["dc-toggle-outfontsize", 14],
+    ["dc-toggle-secondaryoutfontsize", 16],
+    ["dc-toggle-buffer", 3000]
+  ]);
+  const { preferences, persistenceUpdates } = readClientPreferences({
+    locationSearch: "?cs=false&ic=sample%23AABBCC&oz=7.99&soz=24.01&pb=not-a-number",
+    getStoredValue: (key) => stored.get(key) ?? null
+  });
+  assert.equal(preferences.commandSuggestions, false);
+  assert.equal(preferences.inputFontColor, "#123456");
+  assert.equal(preferences.lineBufferFontSizePt, 14);
+  assert.equal(preferences.secondaryLineBufferFontSizePt, 16);
+  assert.equal(preferences.performanceBuffer, 3000);
+  assert.equal(persistenceUpdates.some(({ key }) => key === "dc-toggle-secondaryoutfontsize"), false);
 });
 
 test("client option command parser returns command intent without side effects", () => {
@@ -105,6 +128,24 @@ test("client option schema includes labels for every option surface", () => {
   });
 });
 
+test("every configured option is documented and resolves through its command aliases", () => {
+  const helpLines = buildClientOptionsHelp().slice(5);
+  assert.equal(helpLines.length, CLIENT_OPTION_DEFINITIONS.length);
+
+  CLIENT_OPTION_DEFINITIONS.forEach((option, index) => {
+    const { key, param, preferenceName } = option;
+    assert.equal(helpLines[index], "   [" + param + "] " + preferenceName + "\n");
+    for (const alias of new Set([key, param, preferenceName])) {
+      assert.match(alias, /^[a-z][A-Za-z0-9]*$/);
+      assert.equal(getClientOptionDefinition(alias), option, alias);
+      assert.deepEqual(parseClientOptionCommandIntent("@client-option " + alias), {
+        type: "read",
+        optionName: preferenceName
+      });
+    }
+  });
+});
+
 test("general client options expose help tooltips", () => {
   CLIENT_OPTION_DEFINITIONS
     .filter((option) => option.group === "general")
@@ -131,9 +172,51 @@ test("client option schema maps rendered option keys to preference names", () =>
 test("client option schema exposes view choices for rendered select controls", () => {
   const optionState = buildClientOptionState();
 
-  ["scroll", "edittheme", "edittype", "colorset", "outfont", "inputfont", "editorfont"].forEach((key) => {
-    assert.ok(Array.isArray(CLIENT_OPTION_VIEW[key].choices));
-    assert.ok(CLIENT_OPTION_VIEW[key].choices.length > 0);
-    assert.deepEqual(optionState[key].choices, CLIENT_OPTION_VIEW[key].choices);
-  });
+  for (const option of CLIENT_OPTION_DEFINITIONS.filter(({ control }) => control === "select")) {
+    const { key, preferenceName } = option;
+    const { choices } = CLIENT_OPTION_VIEW[key];
+    assert.ok(Array.isArray(choices) && choices.length > 0, key);
+    assert.deepEqual(optionState[key].choices, choices, key);
+    const values = choices.map(({ value }) => value);
+    assert.deepEqual(values, option.ok, key);
+    assert.equal(new Set(values).size, values.length, key);
+    for (const { value, label } of choices) {
+      assert.ok(value.trim() && label.trim(), `${key} has a blank choice`);
+      assert.equal(validateClientOptionValue(preferenceName, value).valid, true, `${key}: ${value}`);
+    }
+  }
+});
+
+test("output presentation preserves independent styles and includes both size boundaries", () => {
+  const preferences = {
+    lineBufferFont: "lucida", colorSet: "acid", lineBufferFontSizePt: "8",
+    secondaryLineBufferFont: "menlo", secondaryColorSet: "snow", secondaryLineBufferFontSizePt: 24
+  };
+  assert.deepEqual(getOutputPresentation(preferences), { font: "lucida", theme: "acid", size: 8 });
+  assert.deepEqual(getOutputPresentation(preferences, true), { font: "menlo", theme: "snow", size: 24 });
+  assert.deepEqual(getOutputPresentation(), { font: "standard", theme: "normal", size: 9.75 });
+  for (const size of [7.99, 24.01, Infinity, "not a size"]) {
+    assert.deepEqual(
+      getOutputPresentation({ ...preferences, secondaryLineBufferFont: "invalid", secondaryColorSet: "invalid", secondaryLineBufferFontSizePt: size }, true),
+      { font: "standard", theme: "normal", size: 9.75 }
+    );
+  }
+});
+
+test("typed option validation normalizes color and preserves exact numeric endpoint values", () => {
+  for (const spelling of ["abc123", "  #aBc123  "]) {
+    const color = validateClientOptionValue("inputFontColor", spelling);
+    assert.equal(color.valid, true);
+    assert.equal(color.value, "#ABC123");
+  }
+  for (const color of [null, 123456, "#ABC", "#ABC12300", "#ABC12Z"]) {
+    assert.equal(validateClientOptionValue("inputFontColor", color).valid, false);
+  }
+  for (const [input, expected] of [["8", 8], ["24", 24]]) {
+    const result = validateClientOptionValue("lineBufferFontSizePt", input);
+    assert.equal(result.valid, true);
+    assert.equal(result.value, expected);
+  }
+  assert.equal(validateClientOptionValue("lineBufferFontSizePt", "7.99").valid, false);
+  assert.equal(validateClientOptionValue("lineBufferFontSizePt", "24.01").valid, false);
 });

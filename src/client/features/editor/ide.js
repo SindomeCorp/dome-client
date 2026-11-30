@@ -1,5 +1,6 @@
 import { logger } from "../../core/constants.js";
 import { parseCommand } from "../../core/command-utils.js";
+import { CLIENT_OPTION_BY_PREFERENCE } from "../../../shared/client-options.js";
 
 const IDE_WINDOW_URL = "/editor/ide/";
 const IDE_WINDOW_FEATURES = "width=640,height=480,resizable,scrollbars=yes";
@@ -36,7 +37,7 @@ export function setupIdeLauncher({
   client.openIDE = (editor) => {
     const uploadCommand = editor?.uploadCommand || "";
     const { command, commandTarget } = parseCommand(uploadCommand);
-    logger.info("IDE editor invoked", { ...editor, uploadCommand, command, commandTarget });
+    logger.info("IDE editor invoked", editor?.contextScratch ? { contextScratch: true } : { ...editor, uploadCommand, command, commandTarget });
 
     let existing = ideWindow && !ideWindow.closed ? ideWindow : null;
     if (!existing) {
@@ -73,21 +74,24 @@ export function setupIdeLauncher({
 
     if (!reuse) {
       rememberPendingState(editor);
+      const theme = client.preferences?.edittheme;
+      const editorUrl = theme && theme !== CLIENT_OPTION_BY_PREFERENCE.edittheme.def
+        ? `${IDE_WINDOW_URL}?et=${encodeURIComponent(theme)}` : IDE_WINDOW_URL;
 
       if (!blankHandle) {
         try { existing && existing.close(); } catch {}
       }
 
-      let opened = null;
+      let opened;
       try {
-        opened = win.open(IDE_WINDOW_URL, "dome-ide", IDE_WINDOW_FEATURES);
+        opened = win.open(editorUrl, "dome-ide", IDE_WINDOW_FEATURES);
       } catch {
         opened = null;
       }
 
       if (!opened && blankHandle && existing) {
         try {
-          existing.location.href = IDE_WINDOW_URL;
+          existing.location.href = editorUrl;
           opened = existing;
         } catch {
           opened = existing;
@@ -98,9 +102,17 @@ export function setupIdeLauncher({
       primeWindowState(ideWindow);
       client.ideWindow = ideWindow;
     }
+    if (!ideWindow) throw new Error("The browser blocked the IDE. Allow pop-ups and try again.");
   };
 
   win.addEventListener("message", (event) => {
+    if (event.data?.type === "ide-scratch-unavailable" && event.source === ideWindow && event.origin === win.location.origin) {
+      const message = "Scratchpad is disabled by this client's existing IDE settings.";
+      if (client.health) client.health.showStatus(message);
+      else if (client.outputWindows) client.outputWindows.appendLocal(message + "\n");
+      else client.buffer?.append(message + "\n");
+      return;
+    }
     if (!(event.data && event.data.type === "ide-ready" && event.source === ideWindow)) {
       return;
     }

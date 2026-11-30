@@ -28,17 +28,17 @@ const getSuggestionListHeight = (list, availableHeight) => {
 const positionSuggestionList = ({ list, inputBuffer, win = globalThis.window }) => {
   const rect = inputBuffer.getBoundingClientRect();
   const availableAbove = Math.max(0, rect.top - SUGGESTION_INPUT_GAP_PX);
-  const listHeight = getSuggestionListHeight(list, availableAbove);
-  const top = Math.max(
-    win.scrollY,
-    rect.top + win.scrollY - listHeight - SUGGESTION_INPUT_GAP_PX
-  );
-
   list.style.position = "absolute";
   list.style.left = `${rect.left + win.scrollX}px`;
   list.style.width = `${rect.width}px`;
   list.style.maxHeight = `${availableAbove}px`;
   list.style.overflowY = "auto";
+
+  const listHeight = getSuggestionListHeight(list, availableAbove);
+  const top = Math.max(
+    win.scrollY,
+    rect.top + win.scrollY - listHeight - SUGGESTION_INPUT_GAP_PX
+  );
   list.style.top = `${top}px`;
 };
 
@@ -62,25 +62,38 @@ export function setupAutoCompleteFeature({
     );
   };
 
+  // Role and preference changes may reinstall this feature while a fetch is pending.
+  client.clearAutoComplete?.();
+  let requestGeneration = 0;
+  let suggestionInput;
+
+  const clearSuggestions = (inputBuffer) => {
+    if (typeof inputBuffer?.commandSuggestions === "function") {
+      inputBuffer.commandSuggestions("destroy");
+    }
+    client.autoCommands = [];
+  };
+
   client.autoCommands = [];
+  client.clearAutoComplete = () => {
+    requestGeneration++;
+    clearSuggestions(suggestionInput);
+    suggestionInput = undefined;
+  };
 
   client.setupAutoComplete = async (inputBuffer, userType) => {
-    if (
-      !inputBuffer ||
-      (win.location.search && win.location.search.includes("ac=no"))
-    ) {
+    if (!inputBuffer || new URLSearchParams(win.location.search).get("ac") === "no") {
       return;
     }
 
-    if (client.autoCommands.length > 0) {
-      if (typeof inputBuffer.commandSuggestions === "function") {
-        inputBuffer.commandSuggestions("destroy");
-      }
-    }
+    const generation = ++requestGeneration;
+    suggestionInput = inputBuffer;
+    if (client.autoCommands.length > 0) clearSuggestions(inputBuffer);
 
     try {
       const res = await fetchFn(`/ac/${normalizeAutocompleteUserType(userType)}`);
       const data = await res.json();
+      if (generation !== requestGeneration) return;
       client.autoCommands = data.reduce((out, line) => {
         let commandValue = line.trim();
         let commandSearch = commandValue;
@@ -143,6 +156,12 @@ export function setupAutoCompleteFeature({
         list.style.zIndex = "1000";
         doc.body.appendChild(list);
 
+        const reposition = () => {
+          if (list.style.display === "block") {
+            positionSuggestionList({ list, inputBuffer, win });
+          }
+        };
+
         const render = (matches) => {
           list.innerHTML = "";
           if (matches.length === 0) {
@@ -161,7 +180,7 @@ export function setupAutoCompleteFeature({
             list.appendChild(li);
           });
           list.style.display = "block";
-          positionSuggestionList({ list, inputBuffer, win });
+          reposition();
         };
 
         const onInput = () => {
@@ -179,6 +198,8 @@ export function setupAutoCompleteFeature({
             if (arg === "destroy") {
               if (isListening) {
                 inputBuffer.removeEventListener("input", onInput);
+                win.removeEventListener("resize", reposition);
+                win.removeEventListener("scroll", reposition);
                 isListening = false;
               }
               list.remove();
@@ -192,13 +213,17 @@ export function setupAutoCompleteFeature({
           inputBuffer.commandSuggestionsOptions = arg;
           if (!isListening) {
             inputBuffer.addEventListener("input", onInput);
+            win.addEventListener("resize", reposition);
+            win.addEventListener("scroll", reposition);
             isListening = true;
           }
         };
         inputBuffer.commandSuggestions(options);
       }
     } catch (err) {
-      log.warn(`Failed to load autocomplete commands: ${err}`);
+      if (generation === requestGeneration) {
+        log.warn(`Failed to load autocomplete commands: ${err}`);
+      }
     }
   };
 }

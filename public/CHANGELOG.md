@@ -2,6 +2,132 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-11-28
+
+### Fixed
+- Restore focus to the control that opened Find even after pressing the shortcut again.
+- Keep Find navigation from jumping to results for the previous query while a new query is pending.
+- Stop a pending Find query from jumping to a result after closing and reopening Find.
+- Prevent a pending Find result from jumping to the old query while typing a new one.
+- Clean up the temporary link and file URL when a browser log download fails to start.
+- Highlight the correct Find match in output containing host tags.
+- Copy the highlighted output accurately when ANSI styling splits a host tag.
+- Clear displayed MOO syntax errors as soon as the editor text changes, so old errors cannot block a save.
+- Keep the note viewer’s Save button within the viewport on touch-sized screens.
+- Indent MOO blocks after trailing comments and preserve comment and string indentation when typing block keywords.
+- Keep output context menus responsive when Find changes how a reference is highlighted.
+- Leave missing note metadata blank and show save and validation feedback in the note viewer.
+- Keep rejected pastes and newlines out of undo history when a local IDE editor reaches its line limit.
+- Keep keyboard focus inside the VMS save dialog, restore it on close, and let Enter activate Cancel without saving.
+- Open the correct IDE reference on modifier-click when a variable or property name includes `this`.
+- Prevent delayed Find jumps from restoring an old highlight after closing Find, changing the query, or jumping again.
+- Keep MOO block indentation correct when earlier multiline comments or strings contain block keywords.
+- Hide IDE reference previews when the pointer leaves the editor and keep nearby references reachable.
+- Keep editing shortcuts from acting on documents while the IDE shortcut guide is open, and restore focus when it closes.
+- Ignore syntax diagnostics from an older IDE buffer as soon as the document changes.
+- Resume IDE syntax checking after a temporary failure to load the MOO parser.
+- Keep revised output filters working when a routing worker fails on older settings.
+- Keep the active context-menu profile when an older server request finishes after an Options reload.
+- Prevent canceled overlapping long presses from pausing output scrolling.
+- Match word alerts against visible output when ANSI styling splits a word.
+- Keep wider rows in a nowrap output block from jumping back when a narrower row reaches its horizontal scroll limit or arrives while the block is scrolled.
+- Apply the selected theme when opening the IDE and load Ambience in both editor modes.
+- Show why Open in Scratchpad is unavailable when the IDE disables it, including when the game-status service is off.
+- Reject context menu imports with invalid selection actions and keep the previous configuration active.
+- Reject context menu rules that declare a capture type as a non-string value.
+- Reject malformed preference imports without applying settings from outside the preferences object.
+- Keep an older preference file from overwriting a newer import or interrupting a reset.
+- Report preference download failures and release temporary download links so exporting can be retried.
+- Keep focus on the password field when a click dismisses the saved-character picker.
+- Keep the character picker choices below its buttons so the first choice can be clicked in Firefox.
+- Keep separate output lines readable in screen-reader announcements when several updates arrive together.
+- Clear custom output filter test results when the draft changes or is canceled.
+- Fill the IDE hover preview when a reply arrives for the symbolic reference after moving to its numeric object reference.
+- Keep command hints on the current role and prevent an in-flight request from bringing hints back after they are disabled.
+- Keep open command hints aligned with the input when the window resizes or scrolls.
+- Disable command hints only when the URL sets `ac` to `no`.
+- Close selected-output context menus when part of their selection is removed from scrollback.
+- Preserve output context-menu underlines when closing Find or moving to another match.
+- Keep errors from a discarded output selection from appearing after selecting different text.
+- Save the full value entered in a numeric Options field, including scientific notation, so a scrollback limit such as `1e2` keeps 100 lines.
+- Keep numeric URL fragments intact in the legacy output renderer without changing nearby object references.
+- Stop grouping new legacy output when Mobile Friendly Text Wrap is turned off during a nowrap block.
+- Keep errors from an earlier clipboard request from interrupting a newer output selection.
+
+## 2026-11-27
+
+### Fixed
+- Fail the asset build if a selected browser script cannot be compiled, preserving the previous client assets.
+- Keep the previous client assets when a build fails and prevent startup without a successful build.
+- Cancel incomplete game connections and wait for the TLS handshake before reporting a secure connection.
+- Prevent overlapping status checks from replacing fresh results with stale responses.
+- Discard queued output from old connections even when context menus are disabled.
+- Keep context menus available throughout large output bursts without overflowing the matching queue.
+- Apply edits to shipped Player JSON unless explicitly overridden by local configuration.
+- Restore the latest recognized server profile after a failed context-menu reload while preserving session resets and user overrides.
+- Reject unusable profile regexes during bounded startup validation and disable context menus with a logged error when no usable files remain.
+- Preserve output line boundaries around client control messages so login profile selection works regardless of network packet splits, including split CRLF newlines.
+- Keep website session updates when a concurrent read-only request finishes later.
+- Keep the health endpoint available when its configured restart timestamp is invalid.
+- Shorten complete links independently and keep original links when the shortening service returns an error or no key.
+- Use the legacy stylesheet for log exports if the compiled stylesheet is blank.
+- Clean up HTTP and HTTPS startup listeners after a failed bind so the server can retry cleanly.
+- Match equivalent IPv4-mapped IPv6 spellings in the IP blocklist.
+- Preserve split UTF-8 output, editor content, and SDWC payloads across game packets.
+- Resume ordinary output after an overlong Telnet subnegotiation ends.
+- Ignore stale output after disconnect or reconnect and close the previous game connection promptly.
+- Keep IDE display preferences usable when browser storage is blocked.
+- Clear the alert when returning to focused output or a context menu without moving keyboard focus.
+- Keep the selected character and password when Add Character is canceled.
+- Keep context menus working when the matching worker sends a malformed or late reply.
+- Keep newer context-menu imports and edits when an older JSON file finishes reading late.
+- Keep the local editor from flagging ordinary variable names such as `constructor` as MOO block keywords.
+
+### Added
+- Add wildcard @rewind menus for `[+][channel]` and `[-][channel]` tags in Player, GM and Programmer profiles.
+- Group GM and Programmer verb/property actions separately from all owning-object actions, with explicit target headers, keyboard navigation and configurable JSON composition.
+- Add @list immediately below @edit in Programmer verb menus for numeric and symbolic references.
+
+- Add named Stryker profiles for server and client code beyond the original mutation suite.
+
+### Changed
+- Refresh the client build, server, and editor dependencies while retaining the existing runtime and browser support requirements.
+- Require Node.js 26 or newer to run the client server and development tools.
+- Upgrade the local editor to Tailwind CSS 4. The editor now targets Chrome 111+, Firefox 128+, and Safari 16.4+.
+
+## 2026-11-25
+
+### Added
+- Document MOO login notifications for selecting Player, GM or Programmer menus and resetting the session choice.
+- Add an enabled-by-default ENV switch for context menus; automatically disable them with a logged error when no registered JSON profile file is usable.
+- Add a context-menu JSON authoring guide with import instructions, a complete personal profile, safe templates, native actions and troubleshooting.
+- Add an optional Basic setting to underline text with context-menu actions across output panes and pop-outs, without changing text selection or ANSI formatting.
+
+### Changed
+- Make Player menus selected-text Copy only, with no reference matching or underlines; keep staff reference and Scratchpad actions.
+- Match Context Menus Basic/Advanced tabs to Presentation tabs, including their styling and placement directly below the main Options tabs.
+- Simplify Context Menus Options with Basic/Advanced tabs, a bold active profile, and automatic Player-first fallback instead of a fallback dropdown; disable menus when no profiles are available.
+- Put Copy to Clipboard first in every shipped reference menu, keeping the remaining commands in their existing order.
+- Center profile-change notices in a translucent, nonblocking overlay above client controls.
+
+### Fixed
+- Keep prepared selected-text menus available immediately after switching profiles, without needing a second right-click or refresh.
+- Keep object and symbolic references normally selectable so Firefox opens reference menus on the first right-click instead of automatically selecting the reference.
+
+## 2026-11-24
+
+### Added
+- Add typed symbolic Programmer references and source-shaped traceback Copy Frame, plus Look before Copy in GM and Programmer object menus.
+- Ship separate Player, GM and Programmer context-menu JSON files, with typed role actions and safe registered-file fallback.
+- Add configurable reference and selection context menus across output panes and pop-outs, with keyboard access, editable JSON, session-selected profiles, and a global Options override.
+- Copy selected output or open it unsaved in the existing IDE Scratchpad; saving to the game remains a separate explicit action.
+
+### Changed
+- Reuse compiled context-menu regex rules across output rows, refreshing them when JSON configuration reloads.
+
+### Fixed
+- Target right-clicked references across auto-selecting ANSI spans, and list keyboard reference choices in text order.
+
 ## 2026-11-20
 
 ### Fixed

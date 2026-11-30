@@ -83,6 +83,7 @@ function createEditor(node) {
     destroyed: false,
     focused: false,
     gotoLineCalls: [],
+    commands: { on() {} },
     scrollToLineCalls: [],
     resizeCalls: 0,
     renderer: {
@@ -136,6 +137,7 @@ function createEditor(node) {
     },
     destroy() {
       this.destroyed = true;
+      handlers.destroy?.();
     }
   };
 }
@@ -272,7 +274,7 @@ async function renderEditorIde(t, attributes = {}) {
 
 async function postIdeMessage(window, data) {
   await act(async () => {
-    window.dispatchEvent(new window.MessageEvent("message", { data }));
+    window.dispatchEvent(new window.MessageEvent("message", { data, source: window.opener, origin: window.location.origin }));
   });
 }
 
@@ -312,6 +314,49 @@ async function openTab(window, editor) {
   });
 }
 
+test("selection scratchpads start unsaved, preserve two selections, warn on immediate close and write only on Save", async (t) => {
+  const { window, emit } = await renderEditorIde(t);
+  window.opener = { postMessage() {} };
+  const first = "\n@quit\n#123:look\n;selected_text()\n.\n";
+  await postIdeMessage(window, { type: "ide-open-tab", editor: { contextScratch: true, buffer: first } });
+  assert.deepEqual(getTabs(window), ["Temporary Scratch Pad"]);
+  assert.equal(globalThis.__editorIdeAceEditors[0].getValue(), first);
+  assert.match(window.document.body.textContent, /Unsaved/);
+  const firstEditor = globalThis.__editorIdeAceEditors[0];
+  await act(async () => {
+    firstEditor.emitEditorEvent("mousemove", { getDocumentPosition: () => ({ row: 2, column: 3 }), domEvent: { clientX: 20, clientY: 20 } });
+    firstEditor.setTestValue("changed");
+    firstEditor.setTestValue(first);
+  });
+  assert.match(window.document.body.textContent, /Unsaved/, "undoing to the prefill is still unsaved");
+  assert.equal(emit.mock.callCount(), 0);
+  const confirm = t.mock.method(window, "confirm", () => false);
+  await click(window, getButtonByText(window, "Close"));
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(getTabs(window).length, 1);
+  const unload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unload);
+  assert.equal(unload.defaultPrevented, true);
+  await postIdeMessage(window, { type: "ide-open-tab", editor: { contextScratch: true, buffer: "second selection" } });
+  assert.equal(getTabs(window).length, 2);
+  assert.equal(globalThis.__editorIdeAceEditors[0].getValue(), first);
+  assert.equal(globalThis.__editorIdeAceEditors[1].getValue(), "second selection");
+  assert.equal(emit.mock.callCount(), 0);
+  await click(window, getButtonByText(window, "Save"));
+  assert.deepEqual(emit.mock.calls.map((call) => call.arguments), [["input", "@scratch Temporary Scratch Pad"], ["input", "second selection\n."]]);
+  const tabs = window.document.querySelectorAll("[role=tab]");
+  assert.match(tabs[0].textContent, /\*/);
+  assert.doesNotMatch(tabs[1].textContent, /\*/);
+});
+
+test("selection scratchpad respects existing scratch eligibility", async (t) => {
+  const { window, emit } = await renderEditorIde(t, { "data-ide-scratch-enabled": "false" });
+  window.opener = { postMessage() {} };
+  await postIdeMessage(window, { type: "ide-open-tab", editor: { contextScratch: true, buffer: "not uploaded" } });
+  assert.equal(getTabs(window).length, 0);
+  assert.equal(emit.mock.callCount(), 0);
+});
+
 test("EditorIDE pins browser tabs and saves an editable program tab", async (t) => {
   const { window, emit } = await renderEditorIde(t);
 
@@ -349,7 +394,9 @@ test("EditorIDE blocks program save and flashes first parser error when configur
     postMessage(message) {
       this.messages.push(message);
     }
-    terminate() {}
+    terminate() {
+      this.terminated = true;
+    }
   }
   globalThis.Worker = WorkerStub;
   t.after(() => {
@@ -361,32 +408,63 @@ test("EditorIDE blocks program save and flashes first parser error when configur
   });
   const { window, emit } = await renderEditorIde(t, {
     "data-editor-parser": "moo",
-    "data-editor-parser-block-save": "true"
+    "data-editor-parser-block-save": "true",
+    "data-ide-object-browser-enabled": "false",
+    "data-ide-property-browser-enabled": "false"
   });
 
   await openTab(window, {
     editorName: "Look",
     uploadCommand: "@program #12:look",
-    buffer: "if (x)\\n  return 1;"
+    buffer: "return 1;\nreturn 3 4;"
   });
   await waitFor(() => assert.equal(workers[0]?.messages.length, 1));
   workers[0].handlers.message({
     data: {
       id: 1,
-      annotations: [{ row: 0, column: 0, text: "Missing endif", type: "error" }]
+      annotations: [{ row: 1, column: 9, text: "MOO syntax error", type: "error" }]
     }
   });
 
-  await click(window, getButtonByText(window, "Save"));
+  await openTab(window, {
+    editorName: "Other",
+    uploadCommand: "@program #12:other",
+    buffer: "return 2;"
+  });
+  await click(window, window.document.querySelector("[role='tab'][title='Look']"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const save = () => click(window, getButtonByText(window, "Save"));
+  await save();
 
   const editor = globalThis.__editorIdeAceEditors[0];
   assert.deepEqual(emit.mock.calls, []);
   assert.equal(editor.focused, true);
-  assert.deepEqual(editor.gotoLineCalls[0], { row: 1, column: 0, animate: true });
-  assert.deepEqual(editor.scrollToLineCalls[0], { row: 0, center: true, animate: true, callback: null });
+  assert.deepEqual(editor.gotoLineCalls[0], { row: 2, column: 9, animate: true });
+  assert.deepEqual(editor.scrollToLineCalls[0], { row: 1, center: true, animate: true, callback: null });
   assert.equal(editor.session.markers[0].className, "moo-parser-blocked-save-line");
   assert.equal(editor.session.markers[0].type, "fullLine");
   assert.equal(editor.session.markers[0].inFront, true);
+  assert.deepEqual(editor.session.markers[0].range.start, { row: 1, column: 0 });
+  assert.equal(editor.session.markers[0].range.end.row, 1);
+
+  t.mock.timers.tick(1000);
+  await save();
+  assert.deepEqual(editor.session.removedMarkers, [1]);
+  t.mock.timers.tick(400);
+  assert.deepEqual(editor.session.removedMarkers, [1], "the first timer must leave the replacement marker alone");
+  t.mock.timers.tick(1000);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2]);
+
+  await save();
+  await click(window, window.document.querySelector("button[aria-label='Close Look']"));
+  assert.deepEqual(getTabs(window), ["Other"]);
+  assert.equal(editor.destroyed, true);
+  assert.equal(workers[0].terminated, true);
+  assert.equal(workers[1].terminated, undefined);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2, 3]);
+  t.mock.timers.tick(1400);
+  assert.deepEqual(editor.session.removedMarkers, [1, 2, 3]);
+  assert.deepEqual(emit.mock.calls, []);
 });
 
 test("EditorIDE applies MOO mode when configured", async (t) => {
@@ -467,6 +545,48 @@ test("EditorIDE does not pin browser tabs when browser features are disabled", a
     buffer: "old name"
   });
   assert.deepEqual(getTabs(window), ["Look", "Name"]);
+});
+
+test("EditorIDE detaches a closed plain editor's hover listener without disturbing the active editor", async (t) => {
+  const { window, emit } = await renderEditorIde(t, {
+    "data-ide-object-browser-enabled": "false",
+    "data-ide-property-browser-enabled": "false"
+  });
+  const property = { editorName: "Name", uploadCommand: "@edit #12.name", buffer: "old name" };
+  await openTab(window, property);
+  const [plain] = globalThis.__editorIdeAceEditors;
+  assert.equal(plain.session.mode, "ace/mode/text");
+  const detach = t.mock.method(plain.node, "removeEventListener");
+
+  await openTab(window, {
+    editorName: "Look", uploadCommand: "@program #12:look", buffer: "return this:foo();"
+  });
+  const [, activeEditor] = globalThis.__editorIdeAceEditors;
+  const hover = () => act(async () => {
+    activeEditor.emitEditorEvent("mousemove", {
+      getDocumentPosition: () => ({ row: 0, column: 13 }),
+      domEvent: { clientX: 10, clientY: 20 }
+    });
+  });
+  const overlay = () => window.document.querySelector(".sdwc-hover-overlay");
+  await hover();
+  assert.ok(overlay());
+  await click(window, window.document.querySelector("button[aria-label='Close Name']"));
+  assert.equal(plain.destroyed, true);
+  assert.equal(activeEditor.destroyed, false);
+  assert.ok(!plain.node.isConnected);
+  assert.equal(detach.mock.calls.filter(({ arguments: [type] }) => type === "mouseleave").length, 1);
+  assert.ok(overlay());
+  await hover();
+  assert.deepEqual(emit.mock.calls.map(({ arguments: args }) => args), [
+    ["input", "#$# SDWC%%VERB-OVERLAY%%#12%%foo"]
+  ]);
+  await openTab(window, { ...property, buffer: "new name" });
+  const [, , reopened] = globalThis.__editorIdeAceEditors;
+  assert.notEqual(reopened.node, plain.node);
+  assert.equal(reopened.getValue(), "new name");
+  assert.equal(activeEditor.getValue(), "return this:foo();");
+  assert.equal(overlay(), null);
 });
 
 test("EditorIDE closes browser panels without destroying editable documents", async (t) => {
@@ -557,6 +677,16 @@ test("EditorIDE prompts for VMS notes before saving program tabs when enabled", 
     ["input", "initial\n."],
     ["input", "changed look behavior"]
   ]);
+});
+
+test("EditorIDE toolbar switches between horizontal and vertical tabs", async (t) => {
+  const { window } = await renderEditorIde(t);
+  const horizontal = window.document.querySelector("button[aria-label='Horizontal tabs (top)']");
+  const vertical = window.document.querySelector("button[aria-label='Vertical tabs (left)']");
+  await click(window, vertical);
+  assert.deepEqual([horizontal.getAttribute("aria-pressed"), vertical.getAttribute("aria-pressed")], ["false", "true"]);
+  await click(window, horizontal);
+  assert.deepEqual([horizontal.getAttribute("aria-pressed"), vertical.getAttribute("aria-pressed")], ["true", "false"]);
 });
 
 test("EditorIDE hides scratch actions when scratch support is disabled", async (t) => {
@@ -664,7 +794,7 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
   await openTab(window, {
     editorName: "Look",
     uploadCommand: "@program #12:look",
-    buffer: "return this:foo();"
+    buffer: "return this:foo();\n$tools.label;"
   });
   const editor = globalThis.__editorIdeAceEditors[0];
 
@@ -679,6 +809,11 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
     "input",
     "#$# SDWC%%VERB-OVERLAY%%#12%%foo"
   ]);
+  const position = () => {
+    const { left, top } = window.document.querySelector(".sdwc-hover-overlay").style;
+    return [left, top];
+  };
+  assert.deepEqual(position(), ["22px", "32px"]);
 
   await postIdeMessage(window, {
     type: "ide-verb-overlay",
@@ -691,7 +826,11 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
     }
   });
   await act(async () => {
-    editor.emitEditorEvent("mouseout");
+    editor.node.dispatchEvent(new window.MouseEvent("mouseleave"));
+  });
+  assert.equal(window.document.querySelector(".sdwc-hover-overlay"), null);
+
+  await act(async () => {
     editor.emitEditorEvent("mousemove", {
       getDocumentPosition: () => ({ row: 0, column: 13 }),
       domEvent: { clientX: 30, clientY: 40 }
@@ -703,6 +842,16 @@ test("EditorIDE hover overlays request and reuse cached SDWC payloads", async (t
   );
   assert.equal(overlayRequests.length, 1);
   assert.match(window.document.body.textContent, /line one\s+line two/);
+  assert.deepEqual(position(), ["42px", "52px"]);
+
+  await act(async () => {
+    editor.emitEditorEvent("mousemove", {
+      getDocumentPosition: () => ({ row: 1, column: 8 }),
+      domEvent: { clientX: 0, clientY: 0 }
+    });
+  });
+  assert.deepEqual(emit.mock.calls.at(-1).arguments, ["input", "#$# SDWC%%PROP-OVERLAY%%$tools%%label"]);
+  assert.deepEqual(position(), ["12px", "12px"]);
 });
 
 test("EditorIDE does not request hover overlays when disabled", async (t) => {

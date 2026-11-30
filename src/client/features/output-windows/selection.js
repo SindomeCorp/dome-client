@@ -1,4 +1,4 @@
-import { recordText } from "./history.js";
+import { recordDisplayText } from "./record-renderer.js";
 import { forEachChunked } from "./work-queue.js";
 
 function endpoint(doc, node, offset) {
@@ -28,7 +28,7 @@ export async function copyOutputSelection(snapshot, selection, { scope = () => t
   const parts = [];
   await forEachChunked(snapshot, (record) => {
     if (!scope(record)) return;
-    let text = recordText(record).replace(/\[host=([^\]]+)\]/gi, "$1");
+    let text = recordDisplayText(record);
     if (record.id === selection.end.id) text = text.slice(0, selection.end.offset);
     if (record.id === selection.start.id) text = text.slice(selection.start.offset);
     parts.push(text);

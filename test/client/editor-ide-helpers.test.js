@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   getDefinitionTargetAtPosition,
   getEditingObjectId,
+  getPrimaryAlias,
+  getPrimaryProperty,
   parseObjectPropertyTarget,
   resolveThisReference,
   splitReferenceTarget
@@ -88,6 +90,68 @@ test("editor IDE target helpers parse and resolve references", () => {
   assert.equal(getEditingObjectId("@set-note-text", "#12.name"), "#12");
   assert.equal(resolveThisReference("this:foo", "#12"), "#12:foo");
   assert.equal(resolveThisReference("this.name", "#12"), "#12.name");
+});
+
+test("editor IDE normalizes optional object, verb alias and property metadata", () => {
+  assert.equal(getPrimaryAlias("  inspect\tshow examine  "), "inspect");
+  assert.equal(getPrimaryProperty("\tname display_name "), "name");
+  assert.equal(getPrimaryAlias(undefined), "");
+  assert.equal(getPrimaryProperty(undefined), "");
+
+  assert.deepEqual(parseObjectPropertyTarget("  #17 . owner "), { objectId: "#17", propertyName: "owner" });
+  assert.equal(getEditingObjectId("@program", "#17"), "#17");
+  assert.equal(getEditingObjectId("@set-note-text", " $support .owner"), "$support");
+  assert.equal(getEditingObjectId("@view", "  #17 text "), "#17");
+  for (const target of ["note #17", "$support:display", "$support.owner"]) {
+    assert.equal(getEditingObjectId("@view", target), "");
+  }
+});
+
+test("editor IDE locates each numeric, symbolic and this reference on the same line", () => {
+  const line = "return {#12:look*(), $tools_2.object_name, $tools_2:display(), #3.name, this.owner};";
+  for (const [text, target] of [
+    ["#12:look*()", "#12:look*"],
+    ["$tools_2.object_name", "$tools_2.object_name"],
+    ["$tools_2:display()", "$tools_2:display"],
+    ["#3.name", "#3.name"],
+    ["this.owner", "this.owner"]
+  ]) {
+    const start = line.indexOf(text);
+    assert.equal(getDefinitionTargetAtPosition(line, start), target);
+    assert.equal(getDefinitionTargetAtPosition(line, start + text.length - 1), target);
+  }
+  for (const index of [0, line.indexOf(",") + 1, line.length]) {
+    assert.equal(getDefinitionTargetAtPosition(line, index), "");
+  }
+  assert.equal(getDefinitionTargetAtPosition(undefined, 0), "");
+  assert.equal(getDefinitionTargetAtPosition("return #123;", 8), "");
+  for (const line of ["other_this:lookup();", "owner.this:lookup();", "unrelatedthis.name;"]) {
+    assert.equal(getDefinitionTargetAtPosition(line, line.indexOf("this") + 2), "");
+  }
+  assert.equal(getDefinitionTargetAtPosition("(this.name)", 7), "this.name");
+});
+
+test("editor IDE resolves this against the object being edited and ignores incomplete references", () => {
+  assert.deepEqual(parseObjectPropertyTarget(" $tools_2. object_name "), {
+    objectId: "$tools_2",
+    propertyName: "object_name"
+  });
+  for (const target of ["", ".name", "#12.", "#12:"]) {
+    assert.equal(parseObjectPropertyTarget(target), null);
+    assert.equal(splitReferenceTarget(target), null);
+  }
+  assert.deepEqual(splitReferenceTarget(" $tools_2:verb.name "), {
+    kind: "verb",
+    objectId: "$tools_2",
+    itemName: "verb.name"
+  });
+  assert.equal(getEditingObjectId("@program", " $tools_2 :display "), "$tools_2");
+  assert.equal(getEditingObjectId("@set-note-string", "$tools_2.object_name"), "$tools_2");
+  assert.equal(getEditingObjectId("@other", "#42:"), "#42");
+  assert.equal(getEditingObjectId("@program", ":display"), "");
+  assert.equal(resolveThisReference(" $tools_2:display ", "#42"), "$tools_2:display");
+  assert.equal(resolveThisReference("this.owner", ""), "");
+  assert.equal(resolveThisReference("", "#42"), "");
 });
 
 test("editor IDE protocol helpers preserve command strings", () => {
@@ -185,6 +249,7 @@ test("editor IDE save helpers cover prompt and failure branches", (t) => {
     getEditorValue: () => "content",
     getParserAnnotations: () => [
       { row: 0, column: 0, text: "MOO parser failed", type: "warning" },
+      null,
       { row: 4, column: 2, text: "Missing endif", type: "error" }
     ],
     parserBlockSave: true,
@@ -211,7 +276,7 @@ test("editor IDE payload helpers normalize object browser payloads", () => {
   assert.deepEqual(normalizeObjectVerbsPayload([
     "#12",
     [
-      ["#12", "rxd", "look tell", [["this", "none", "this"]]],
+      ["#12", " rxd ", "look tell", [[" this", "none", "this "]]],
       ["#12", "", "", []]
     ]
   ]), {
@@ -247,8 +312,9 @@ test("editor IDE payload helpers normalize object browser payloads", () => {
     }]
   });
 
-  assert.deepEqual(sortByLabel([{ verbName: "zebra" }, { verbName: "Alpha beta" }]), [
-    { verbName: "Alpha beta" },
+  assert.deepEqual(sortByLabel([{ verbName: "zebra" }, { verbName: "ALPHA beta" }, { verbName: "alpha gamma" }]), [
+    { verbName: "ALPHA beta" },
+    { verbName: "alpha gamma" },
     { verbName: "zebra" }
   ]);
 });
@@ -276,7 +342,7 @@ test("editor IDE payload helpers normalize property browser payloads", () => {
     parent: "#1",
     flags: { r: 1, w: true, wizard: "true" },
     props: {
-      name: { clear: 1, owner: "#2", permissions: "r" }
+      name: { clear: 1, owner: " #2 ", permissions: " r " }
     }
   }), {
     objectId: "#12",
@@ -289,11 +355,79 @@ test("editor IDE payload helpers normalize property browser payloads", () => {
     }
   });
 
-  assert.deepEqual(sortByPropertyLabel([{ propertyName: "zeta" }, { propertyName: "Alpha beta" }]), [
-    { propertyName: "Alpha beta" },
+  assert.deepEqual(sortByPropertyLabel([{ propertyName: "zeta" }, { propertyName: "ALPHA" }, { propertyName: "alpha" }]), [
+    { propertyName: "ALPHA" },
+    { propertyName: "alpha" },
     { propertyName: "zeta" }
   ]);
   assert.equal(formatObjectPermissions({ r: 1, w: true, f: false, wiz: true, prog: "true" }), "+rw+wiz+prog");
+});
+
+test("IDE browsers tolerate incomplete listings without losing usable metadata", () => {
+  for (const payload of [null, "unavailable", ["#27"], [null, []], { id: " " }]) {
+    assert.equal(normalizeObjectVerbsPayload(payload), null);
+    assert.equal(normalizeObjectPropertiesPayload(payload), null);
+  }
+  assert.deepEqual(normalizeObjectVerbsPayload([" #27 ", null]), { objectId: "#27", rows: [] });
+  assert.deepEqual(normalizeObjectPropertiesPayload([" #27 ", null]), { objectId: "#27", rows: [], objectMeta: null });
+  for (const verbs of [undefined, null, "unavailable"]) {
+    assert.deepEqual(normalizeObjectVerbsPayload({ id: " #27 ", verbs }), { objectId: "#27", rows: [] });
+  }
+  assert.deepEqual(normalizeObjectVerbsPayload({
+    id: " #27 ",
+    verbs: {
+      unavailable: null,
+      invalid: { name: " " },
+      usable: {
+        name: " search ",
+        args: " this none any ",
+        owner: " #8 ",
+        permissions: " rx ",
+        "last updated": " previous date "
+      }
+    }
+  }), {
+    objectId: "#27",
+    rows: [{
+      verbName: "search",
+      argumentsText: "this none any",
+      owner: "#8",
+      permissions: "rx",
+      lastUpdated: "previous date"
+    }]
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload({
+    id: " #27 ", name: " Example ", owner: " #8 ", parent: " #6 ",
+    flags: "n/a", props: "unavailable"
+  }), {
+    objectId: "#27", rows: [],
+    objectMeta: { name: "Example", owner: "#8", parent: "#6", flags: {} }
+  });
+  assert.deepEqual(normalizeObjectVerbsPayload(["#27", [["#27", null, " bare "], ["#27", "rx"], null]]), {
+    objectId: "#27",
+    rows: [{ verbName: "bare", permissions: "", argumentsText: "", owner: "", lastUpdated: "" }]
+  });
+  assert.deepEqual(normalizeObjectVerbsPayload({ id: "#27", verbs: { bare: { name: "bare" }, unnamed: {} } }), {
+    objectId: "#27",
+    rows: [{ verbName: "bare", argumentsText: "", owner: "", permissions: "", lastUpdated: "" }]
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload({ id: "#27", props: { bare: null, "": {}, " ": {}, label: { clear: "0" } } }), {
+    objectId: "#27",
+    rows: [
+      { propertyName: "bare", clear: false, owner: "", permissions: "" },
+      { propertyName: "label", clear: false, owner: "", permissions: "" }
+    ],
+    objectMeta: { name: "", owner: "", parent: "", flags: {} }
+  });
+  assert.deepEqual(normalizeObjectPropertiesPayload(["#27", [[], null, ["#27"], ["#27", "  ", " Label "]]]), {
+    objectId: "#27",
+    rows: [{ propertyName: "Label", clear: false, owner: "", permissions: "" }],
+    objectMeta: null
+  });
+  assert.equal(formatObjectPermissions({ r: " 1 ", f: true, wizard: "TRUE", programmer: 1, player: "true" }), "+rf+wiz+prog+player");
+  for (const flags of [null, undefined, "unknown", { r: "0", f: false, wiz: "no", prog: false }]) {
+    assert.equal(formatObjectPermissions(flags), "");
+  }
 });
 
 test("editor IDE reducer covers panel, document, object, and property state branches", () => {
@@ -372,22 +506,29 @@ test("editor IDE overlay payload helpers preserve display behavior", () => {
   }), "#10");
   assert.equal(formatOverlayValue({ value: ["line one", "line two"] }), "line one\nline two");
   assert.equal(formatOverlayValue({ value: 7 }), "7");
+  assert.deepEqual(getOverlayCacheKeys(" #12 ", " look ", { resolved_object: "#12" }), ["#12::look"]);
+  assert.deepEqual(getOverlayCacheKeys("#12", " ", {}), []);
+  assert.deepEqual(getOverlayCacheKeys(undefined, "look", {}), []);
+  assert.equal(getOverlayDisplayObjectId(null), "");
+  assert.equal(getOverlayDisplayObjectId({ objectId: " #12 ", payload: { resolvedObject: " " } }), "#12");
+  assert.equal(formatOverlayValue({ value: " plain text " }), " plain text ");
+  assert.equal(formatOverlayValue({ value: [0, null, false] }), "0\n\nfalse");
+  assert.equal(formatOverlayValue({ value: null }), "");
+  assert.equal(formatOverlayValue(undefined), "");
 });
 
 test("editor IDE overlay update helpers share verb and property behavior", () => {
   const verbUpdate = buildOverlayPayloadUpdate({
     kind: "verb",
     data: {
-      objectId: "#12",
-      verbName: "look",
+      objectId: " #12 ",
+      verbName: " look ",
       payload: { resolved_object: "#10", value: ["line one"] }
     }
   });
   assert.deepEqual(verbUpdate, {
     cacheKeys: ["#12::look", "#10::look"],
-    itemName: "look",
     kind: "verb",
-    objectId: "#12",
     payload: { resolved_object: "#10", value: ["line one"] }
   });
 
@@ -400,13 +541,13 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
   });
   assert.deepEqual(propUpdate, {
     cacheKeys: ["#12::name"],
-    itemName: "name",
     kind: "prop",
-    objectId: "#12",
     payload: {}
   });
   assert.equal(buildOverlayPayloadUpdate({ kind: "verb", data: { objectId: "#12" } }), null);
   assert.equal(buildOverlayPayloadUpdate({ kind: "unknown", data: { objectId: "#12" } }), null);
+  assert.equal(buildOverlayPayloadUpdate({ kind: "prop" }), null);
+  assert.equal(buildOverlayPayloadUpdate({ kind: "prop", data: { propertyName: "name" } }), null);
 
   const overlayCache = { current: { verb: new Map(), prop: new Map() } };
   let overlay = { kind: "verb", objectId: "#12", itemName: "look", loading: true };
@@ -421,6 +562,22 @@ test("editor IDE overlay update helpers share verb and property behavior", () =>
     objectId: "#12",
     itemName: "look",
     loading: false,
+    payload: { resolved_object: "#10", value: ["line one"] }
+  });
+
+  for (const unmatched of [
+    { kind: "verb", objectId: "#99", itemName: "look", loading: true },
+    { kind: "prop", objectId: "#12", itemName: "look", loading: true }
+  ]) {
+    overlay = unmatched;
+    assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: verbUpdate }), true);
+    assert.equal(overlay, unmatched);
+  }
+
+  overlay = { kind: "verb", objectId: "#10", itemName: "look", loading: true };
+  assert.equal(applyOverlayPayload({ overlayCache, setHoverOverlay, update: verbUpdate }), true);
+  assert.deepEqual(overlay, {
+    kind: "verb", objectId: "#10", itemName: "look", loading: false,
     payload: { resolved_object: "#10", value: ["line one"] }
   });
 
@@ -583,6 +740,8 @@ test("editor IDE save helpers preserve prompt and emit behavior", () => {
   };
   assert.equal(shouldPromptForVmsNote(tab, true), true);
   assert.equal(shouldPromptForVmsNote({ ...tab, vmsNote: "changed" }, true), false);
+  assert.equal(shouldPromptForVmsNote({ ...tab, vmsNote: "  " }, true), true);
+  assert.equal(shouldPromptForVmsNote(undefined, true), false);
   assert.equal(shouldPromptForVmsNote(tab, false), false);
 
   const dispatches = [];
@@ -623,12 +782,65 @@ test("editor IDE save helpers preserve prompt and emit behavior", () => {
   }), false);
 });
 
+test("IDE save stops at a refused upload frame and saves only after an explicit retry", () => {
+  const tab = { id: 3, command: "@program", uploadCommand: "@program #12:look" };
+  const frames = ["@program #12:look", "content\n.", "fixture note"];
+  for (const rejected of [1, 2]) {
+    const attempted = [];
+    const saved = [];
+    const options = {
+      dispatchIde: (action) => saved.push(action),
+      getEditorValue: () => "content",
+      tab,
+      vmsNoteLine: "fixture note"
+    };
+    assert.equal(saveTab({
+      ...options,
+      emitInput(message) { attempted.push(message); return attempted.length <= rejected; }
+    }), false);
+    assert.deepEqual(attempted, frames.slice(0, rejected + 1));
+    assert.deepEqual(saved, []);
+
+    assert.equal(saveTab({
+      ...options,
+      emitInput(message) { attempted.push(message); return true; }
+    }), true);
+    assert.deepEqual(attempted, [...frames.slice(0, rejected + 1), ...frames]);
+    assert.deepEqual(saved, [{ type: "markDocumentSaved", id: 3, content: "content" }]);
+  }
+});
+
+test("IDE save applies the parser gate only to program uploads when enabled", () => {
+  let annotationReads = 0;
+  const parserError = { row: 0, column: 0, type: "error" };
+  const common = {
+    dispatchIde() {},
+    emitInput: () => true,
+    getEditorValue: () => "fixture content",
+    getParserAnnotations() { annotationReads++; return [parserError]; }
+  };
+  assert.equal(saveTab({
+    ...common,
+    tab: { id: 3, command: "@program", uploadCommand: "@program #12:look" }
+  }), true);
+  assert.equal(saveTab({
+    ...common,
+    parserBlockSave: true,
+    tab: { id: 4, command: "@scratch", uploadCommand: "@scratch fixture" }
+  }), true);
+  assert.equal(annotationReads, 0);
+});
+
 test("editor IDE keyboard helpers select shortcut commands", () => {
   assert.equal(getShortcutCommand({ key: "Escape" }, { isVmsPromptOpen: true }), "cancel-vms-prompt");
-  assert.equal(getShortcutCommand({ key: "Enter" }, { isVmsPromptOpen: true }), "submit-vms-prompt");
+  assert.equal(getShortcutCommand({ key: "Enter" }, { isVmsPromptOpen: true }), "");
+  assert.equal(getShortcutCommand({ key: "e", ctrlKey: true }, { isVmsPromptOpen: true }), "");
   assert.equal(getShortcutCommand({ key: "Escape" }, { showShortcuts: true }), "hide-shortcuts");
   assert.equal(getShortcutCommand({ key: "/", ctrlKey: true }, { platform: "Win32" }), "toggle-shortcuts");
   assert.equal(getShortcutCommand({ key: "/", metaKey: true }, { platform: "MacIntel" }), "toggle-shortcuts");
+  assert.equal(getShortcutCommand({ key: "/", ctrlKey: true }, { platform: "MacIntel" }), "");
+  assert.equal(getShortcutCommand({ key: "/", metaKey: true }, { platform: "Win32" }), "");
+  assert.equal(getShortcutCommand({ key: "/" }, { platform: "Linux" }), "");
   assert.equal(getShortcutCommand({ key: "s", ctrlKey: true }), "save");
   assert.equal(getShortcutCommand({ key: "e", ctrlKey: true }), "close");
   assert.equal(getShortcutCommand({ key: "1", ctrlKey: true }), "enable-vim");
@@ -638,6 +850,8 @@ test("editor IDE keyboard helpers select shortcut commands", () => {
   assert.equal(getShortcutCommand({ key: "L", ctrlKey: true, shiftKey: true }), "toggle-word-wrap");
   assert.equal(getShortcutCommand({ key: "X", ctrlKey: true, shiftKey: true }), "toggle-orientation");
   assert.equal(getShortcutCommand({ key: "s" }), "");
+  assert.equal(getShortcutCommand({ key: "e", ctrlKey: true, shiftKey: true }), "");
+  assert.equal(getShortcutCommand({ key: "x", ctrlKey: true }), "");
 
   const tabs = [{ id: 1 }, { id: 2 }, { id: 3 }];
   assert.equal(getAdjacentTabId(tabs, 2, -1), 1);

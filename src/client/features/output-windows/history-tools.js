@@ -1,6 +1,5 @@
-import { recordText } from "./history.js";
 import { forEachChunked, yieldToBrowser } from "./work-queue.js";
-import { renderRecordHtml } from "./record-renderer.js";
+import { recordDisplayText, renderRecordHtml } from "./record-renderer.js";
 import { buildLogHtml } from "../../../shared/log-template.js";
 import { buildLogDownloadFilename } from "../terminal/log-download.js";
 import { SearchResults } from "./search-results.js";
@@ -14,7 +13,7 @@ export async function searchSnapshot(snapshot, query, { scope = () => true, matc
   const literal = matches.expression();
   await forEachChunked(snapshot, (record) => {
     if (!scope(record)) return;
-    const text = recordText(record);
+    const text = recordDisplayText(record);
     let count = 0;
     literal.lastIndex = 0;
     while (literal.exec(text)) count++;
@@ -78,6 +77,7 @@ export function setupHistoryTools(manager) {
   let debounce;
   let refreshTimer;
   let searchSignature;
+  let pendingJump;
   let previousFocus;
   let disposed = false;
   const listeners = [];
@@ -94,13 +94,18 @@ export function setupHistoryTools(manager) {
   function scopePredicate(name = scope.value, state = manager.routeState()) {
     return (record) => name === "all" || manager.panelFor(record, state) === name;
   }
+  function currentSearchSignature() {
+    return JSON.stringify([query.value, scope.value, matchCase.checked]);
+  }
   async function go(delta = 0) {
-    if (disposed || !matches.length) return;
+    if (disposed || !matches.length || searchSignature !== currentSearchSignature()) return;
     selected = ((selected + delta) % matches.length + matches.length) % matches.length;
     const match = matches.at(selected);
     if (!match) return;
+    const jump = pendingJump = {};
     await manager.whenIndexed();
-    if (disposed) return;
+    // A newer jump or a changed search can make the indexed result obsolete.
+    if (disposed || pendingJump !== jump) return;
     const record = manager.history.get(match.id);
     if (record) {
       const panel = manager.panelFor(record);
@@ -115,13 +120,14 @@ export function setupHistoryTools(manager) {
   }
   async function search({ incremental = false, jump = false } = {}) {
     if (form.classList.contains("hide")) return;
-    const signature = JSON.stringify([query.value, scope.value, matchCase.checked]);
+    const signature = currentSearchSignature();
     if (signature !== searchSignature) incremental = false;
     if (incremental && searching) { searchPending = true; return; }
     searchController?.abort();
     const controller = searchController = new AbortController();
     const needle = query.value;
     if (!incremental) {
+      pendingJump = null;
       searchSignature = signature;
       searchPending = false;
       matches = emptyMatches();
@@ -156,19 +162,21 @@ export function setupHistoryTools(manager) {
     }
   }
   function open() {
-    previousFocus = doc.activeElement;
+    if (form.classList.contains("hide")) previousFocus = doc.activeElement;
     form.classList.remove("hide");
     query.focus();
     query.select();
     search();
   }
   function close() {
+    pendingJump = null;
     searchController?.abort();
     matches = emptyMatches();
     selected = -1;
     searchedThrough = 0;
     searching = false;
     searchPending = false;
+    clearTimeout(debounce);
     clearTimeout(refreshTimer);
     refreshTimer = null;
     form.classList.add("hide");
@@ -184,6 +192,9 @@ export function setupHistoryTools(manager) {
   bind(form, "submit", (event) => { event.preventDefault(); go(1); });
   for (const input of [query, scope, matchCase]) {
     bind(input, "input", () => {
+      pendingJump = null;
+      searchPending = false;
+      searchController?.abort();
       clearTimeout(refreshTimer);
       refreshTimer = null;
       clearTimeout(debounce);
@@ -241,19 +252,23 @@ export function setupHistoryTools(manager) {
         catch (error) { manager.logger.warn("Native log download failed; using browser download.", error); }
       }
       const blob = new win.Blob(parts, { type: "text/html;charset=utf-8" });
-      const url = win.URL.createObjectURL(blob);
       const anchor = doc.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      doc.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
+      const url = win.URL.createObjectURL(blob);
+      try {
+        anchor.href = url;
+        anchor.download = filename;
+        doc.body.append(anchor);
+        anchor.click();
+      } finally {
+        anchor.remove();
+        win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
+      }
       report("Log saved.");
     });
   }
 
   function changed({ reset = false, routing = false } = {}) {
+    if (reset || routing) pendingJump = null;
     clipboard.changed({ reset, routing });
     const secondary = scope.querySelector("[value=secondary]");
     secondary.disabled = !manager.isSplitOpen();

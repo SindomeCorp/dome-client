@@ -21,7 +21,6 @@ function createStore(t) {
 }
 
 test("guest connect stores initial command", async (t) => {
-  t.mock.timers.enable();
   const { window } = setupDom(t, "<!doctype html><html><body><a class=\"btn-connect-guest\" href=\"/player-client/\"></a></body></html>", { suppressNavigationErrors: true });
   const { store } = await import("../../src/client/core/store.js");
   Object.assign(store, {
@@ -34,9 +33,13 @@ test("guest connect stores initial command", async (t) => {
     purge: () => {}
   });
 
+  // Wait for the synthetic document to finish its own ready event before
+  // reproducing the deferred script lifecycle.
+  if (window.document.readyState === "loading") {
+    await new Promise((resolve) => window.document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  }
   await import("../../src/client/entrypoints/client-connect.js?guest");
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
-  t.mock.timers.tick(10);
   const button = window.document.querySelector(".btn-connect-guest");
   const evt = new window.Event("click", { cancelable: true });
   try {
@@ -153,6 +156,7 @@ test("connect workflow helpers parse query strings and initialize address fields
 
   assert.equal(getParameterByName("auto", "?auto=first+last&x=1"), "first last");
   assert.equal(getParameterByName("missing", "?auto=hero"), null);
+  assert.equal(getParameterByName("auto", "?notauto=hero"), null);
 
   initializeAddressFields({
     doc: window.document,
@@ -161,7 +165,12 @@ test("connect workflow helpers parse query strings and initialize address fields
   });
 
   assert.equal(window.document.getElementById("moo-hostname").value, "moo.example");
-  assert.equal(window.document.getElementById("moo-port").value, "7777");
+  const port = window.document.getElementById("moo-port");
+  assert.equal(port.value, "7777");
+  port.value = "";
+  initializeAddressFields({ doc: window.document, host: "unused.example", port: "5555" });
+  assert.equal(port.value, "5555");
+  assert.equal(window.document.getElementById("moo-hostname").value, "moo.example");
 });
 
 test("connect workflow initializes and parses TLS transport mode", () => {
@@ -189,6 +198,52 @@ test("connect workflow initializes and parses TLS transport mode", () => {
   assert.equal(parsePlayerClientTransportMode("?transport_mode=ssl"), "tcp");
 });
 
+test("connect TLS falls back to storage and accepts only a stored boolean true", (t) => {
+  const { window } = setupDom(t, `<!doctype html><html><body>
+    <input id="moo-hostname" value="secure.example">
+    <input id="moo-port" value="4444">
+    <input id="mud-use-tls" type="checkbox">
+  </body></html>`);
+  const doc = window.document;
+  const host = doc.getElementById("moo-hostname");
+  const tls = doc.getElementById("mud-use-tls");
+  const stored = new Map([
+    ["game-transport-tls:secure.example:4444", "true"],
+    ["game-transport-tls:insecure.example:4444", "false"],
+    ["game-transport-tls:quoted.example:4444", JSON.stringify("true")],
+    ["game-transport-tls:broken.example:4444", "unparseable"],
+    ["game-transport-tls:empty.example:4444", ""]
+  ]);
+  const storage = { getItem: (key) => stored.get(key) ?? null };
+  initializeTransportModeField({
+    doc,
+    storage,
+    store: {},
+    host: "secure.example",
+    port: "4444"
+  });
+  for (const [address, enabled] of [
+    ["secure.example", true], ["unknown.example", false],
+    ["insecure.example", false], ["quoted.example", false], ["broken.example", false], ["empty.example", false]
+  ]) {
+    host.value = address;
+    host.dispatchEvent(new window.Event("change"));
+    assert.equal(tls.checked, enabled, address);
+  }
+
+  tls.checked = true;
+  initializeTransportModeField({ doc, storage: null, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, false);
+  tls.checked = true;
+  initializeTransportModeField({ doc, storage: {}, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, false);
+
+  host.remove();
+  doc.getElementById("moo-port").remove();
+  initializeTransportModeField({ doc, storage, host: "secure.example", port: "4444" });
+  assert.equal(tls.checked, true, "the supplied address works when the edit fields are absent");
+});
+
 test("connect page chrome temporarily clears existing background images", (t) => {
   t.mock.timers.enable();
   const { window } = setupDom(t, "<!doctype html><html><head></head><body></body></html>");
@@ -197,12 +252,23 @@ test("connect page chrome temporarily clears existing background images", (t) =>
   setupConnectPageChrome({ doc: window.document, win: window });
 
   assert.equal(window.document.body.style.overflowY, "auto");
+  assert.equal(window.document.body.style.scrollbarWidth, "none");
+  assert.equal(window.document.body.style.msOverflowStyle, "none");
   assert.match(window.document.head.textContent, /scrollbar/);
   assert.equal(window.document.body.style.backgroundImage, "none");
 
   t.mock.timers.tick(10);
 
-  assert.equal(window.document.body.style.backgroundImage, "url(\"hero.png\")");
+  assert.equal(window.document.body.style.backgroundImage, "url(\"http://example.com/hero.png\")");
+
+  const schedule = t.mock.fn();
+  for (const backgroundImage of ["", "none"]) {
+    setupConnectPageChrome({
+      doc: window.document,
+      win: { getComputedStyle: () => ({ backgroundImage }), setTimeout: schedule }
+    });
+  }
+  assert.equal(schedule.mock.callCount(), 0, "an absent image does not schedule restoration");
 });
 
 test("connect action stores login only when credentials are present", (t) => {
@@ -215,25 +281,109 @@ test("connect action stores login only when credentials are present", (t) => {
   </body></html>`, { suppressNavigationErrors: true });
   const store = createStore(t);
   const savedUsersStore = { addUser: t.mock.fn() };
+  const navigation = { location: "" };
   const connect = createConnectAction({
     doc: window.document,
-    win: window,
+    win: navigation,
     store,
     savedUsersStore
   });
 
-  try {
-    connect();
-  } catch (err) {
-    void err;
-  }
+  connect();
 
   const writes = store.put.mock.calls.map((call) => call.arguments);
   assert.equal(savedUsersStore.addUser.mock.callCount(), 0);
   assert.ok(!writes.some(([key]) => key === "dc-user-login"));
   assert.ok(writes.some(([key, value]) => key === "game-hostname" && value === "moo.sindome.org"));
   assert.ok(writes.some(([key, value]) => key === "game-port" && value === "5555"));
-  assert.ok(writes.some(([key, value]) => key === "game-transport-tls:moo.sindome.org:5555" && value === true));
+  const transportKey = "game-transport-tls:moo.sindome.org:5555";
+  assert.ok(writes.some(([key, value]) => key === transportKey && value === true));
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555&transport_mode=tls");
+
+  const tls = window.document.getElementById("mud-use-tls");
+  tls.checked = false;
+  connect();
+  assert.deepEqual(store.put.mock.calls.at(-1).arguments, [transportKey, false]);
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555");
+
+  const writesBeforeRemoval = store.put.mock.callCount();
+  for (const field of [tls, window.document.getElementById("moo-hostname"), window.document.getElementById("moo-port")]) field.remove();
+  connect();
+  assert.deepEqual(store.put.mock.calls.slice(writesBeforeRemoval).map(({ arguments: args }) => args), [
+    ["game-hostname", "moo.sindome.org"], ["game-port", "5555"]
+  ]);
+  assert.equal(navigation.location, "/player-client/?gh=moo.sindome.org&gp=5555");
+});
+
+test("unavailable saved-character controls leave the manual Connect fields alone", async (t) => {
+  for (const missing of ["#moo-username", "#moo-password", "#user-picker", ".user-picker-label", "saved names"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<!doctype html><html><body>
+        <div id="user-picker" class="hide"><span class="user-picker-label">Choose</span></div>
+        <input id="moo-username" value="manual">
+        <input id="moo-password" value="fixture">
+      </body></html>`);
+      const doc = window.document;
+      if (missing !== "saved names") doc.querySelector(missing).remove();
+      const getUser = t.mock.fn(() => ({ username: "saved", password: "saved-fixture" }));
+      bindSavedUserPicker({
+        doc,
+        win: window,
+        logger: { info: t.mock.fn() },
+        savedUsersStore: { getUser },
+        usernames: missing === "saved names" ? [] : ["saved"]
+      });
+      assert.equal(getUser.mock.callCount(), 0);
+      const picker = doc.getElementById("user-picker");
+      if (picker) assert.equal(picker.classList.contains("hide"), true);
+      const name = doc.getElementById("moo-username");
+      if (name) assert.equal(name.value, "manual");
+      const password = doc.getElementById("moo-password");
+      if (password) assert.equal(password.value, "fixture");
+    });
+  }
+});
+
+test("saved-character picker tolerates missing optional menu controls", async (t) => {
+  for (const missing of [".dropdown-menu", ".divider", ".dropdown-toggle"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<!doctype html><html><body>
+        <div id="user-picker" class="hide">
+          <button class="dropdown-toggle"></button>
+          <span class="user-picker-label">Choose</span>
+          <ul class="dropdown-menu"><li class="divider"></li></ul>
+        </div>
+        <input id="moo-username" value="manual">
+        <input id="moo-password" value="">
+      </body></html>`);
+      const doc = window.document;
+      doc.querySelector(missing).remove();
+      const log = t.mock.fn();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindSavedUserPicker({
+        doc,
+        win: window,
+        logger: { info: log },
+        savedUsersStore: { getUser: () => ({ username: "saved", password: "fixture" }) },
+        usernames: ["saved"]
+      });
+      const picker = doc.getElementById("user-picker");
+      assert.equal(picker.querySelector(".user-picker-label").textContent, "saved");
+      assert.equal(doc.getElementById("moo-password").value, "fixture");
+      assert.equal(log.mock.callCount(), 0, "no preset characters should be logged");
+      const toggle = picker.querySelector(".dropdown-toggle");
+      if (toggle) {
+        const opening = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+        toggle.dispatchEvent(opening);
+        assert.equal(opening.defaultPrevented, true);
+        assert.equal(toggle.getAttribute("aria-expanded"), "true");
+        toggle.click();
+        assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
 });
 
 test("saved user picker handles preset characters, commands, and menu dismissal", (t) => {
@@ -243,6 +393,7 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
       <span class="user-picker-label"></span>
       <ul class="dropdown-menu">
         <li class="character" data-username="Preset">Preset</li>
+        <li class="character" data-username="Second">Second</li>
         <li class="divider"></li>
         <li class="command" data-command="newChar">New</li>
         <li class="command" data-command="purgeAll">Purge</li>
@@ -262,9 +413,12 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
   };
   const logger = { info: t.mock.fn() };
   const reload = t.mock.fn();
+  const confirm = t.mock.fn(() => true);
+  confirm.mock.mockImplementationOnce(() => false);
+  const prompt = t.mock.fn(() => "newbie");
   const pickerWindow = {
-    confirm: () => true,
-    prompt: () => "newbie",
+    confirm,
+    prompt,
     location: { reload }
   };
 
@@ -282,6 +436,15 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
   assert.ok(!picker.classList.contains("hide"));
   assert.equal(window.document.getElementById("moo-username").value, "hero");
   assert.equal(picker.querySelectorAll("li.username").length, 1);
+  assert.equal(window.document.getElementById("moo-username").style.display, "none");
+  assert.deepEqual([...picker.querySelectorAll(".dropdown-menu li")].map((item) => item.getAttribute("tabindex")), [
+    "-1", "-1", "-1", null, "-1", "-1"
+  ]);
+  assert.deepEqual(logger.info.mock.calls[0].arguments, ["Preset characters: preset, second"]);
+  const priorLogs = logger.info.mock.callCount();
+  picker.querySelector(".divider").click();
+  assert.equal(logger.info.mock.callCount(), priorLogs);
+  assert.equal(prompt.mock.callCount(), 0);
 
   toggle.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
   assert.ok(picker.classList.contains("open"));
@@ -293,10 +456,59 @@ test("saved user picker handles preset characters, commands, and menu dismissal"
 
   picker.querySelector("[data-command='newChar']").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   assert.equal(window.document.getElementById("moo-username").value, "newbie");
+  assert.equal(window.document.activeElement, window.document.getElementById("moo-password"));
+  assert.deepEqual(prompt.mock.calls[0].arguments, ["What is your character name?"]);
+  assert.deepEqual(logger.info.mock.calls.at(-1).arguments, ["Command selected: newChar"]);
 
-  picker.querySelector("[data-command='purgeAll']").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  const forget = picker.querySelector("[data-command='purgeAll']");
+  forget.click();
+  assert.equal(savedUsersStore.purge.mock.callCount(), 0);
+  assert.equal(reload.mock.callCount(), 0);
+  assert.equal(prompt.mock.callCount(), 1, "canceling deletion must not open the Add Character prompt");
+  forget.click();
   assert.equal(savedUsersStore.purge.mock.callCount(), 1);
   assert.equal(reload.mock.callCount(), 1);
+});
+
+test("incomplete Connect forms do not attach a credential shortcut", async (t) => {
+  for (const field of ["moo-username", "moo-password", null]) {
+    await t.test(field ?? "no credential fields", (t) => {
+      const html = field ? `<input id="${field}" value="fixture">` : "";
+      const { window } = setupDom(t, html);
+      const doc = window.document;
+      const connect = t.mock.fn();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindConnectPageActions({ doc, win: window, store: createStore(t), connect });
+      doc.dispatchEvent(new window.KeyboardEvent("keypress", { key: "Enter", bubbles: true }));
+      assert.equal(connect.mock.callCount(), 0);
+      assert.deepEqual(errors, []);
+    });
+  }
+});
+
+test("incomplete optional Connect panels keep their navigation controls inactive", async (t) => {
+  for (const missing of ["next_btn", "back_btn", "address_panel", "contact_panel"]) {
+    await t.test(missing, (t) => {
+      const { window } = setupDom(t, `<section id="address_panel"></section>
+        <section id="contact_panel" class="hidden-panel"></section>
+        <button id="next_btn"></button><button id="back_btn"></button>`);
+      const doc = window.document;
+      doc.getElementById(missing).remove();
+      const errors = [];
+      window.addEventListener("error", (event) => { errors.push(event.error); event.preventDefault(); });
+      bindConnectPanelNavigation({ doc });
+      for (const id of ["next_btn", "back_btn"]) {
+        const button = doc.getElementById(id);
+        if (!button) continue;
+        const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+        button.dispatchEvent(event);
+        const hasBothPanels = missing !== "address_panel" && missing !== "contact_panel";
+        assert.equal(event.defaultPrevented, hasBothPanels);
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
 });
 
 test("connect page actions support enter, connect_as, guests, and panel navigation", (t) => {
@@ -314,22 +526,45 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   </body></html>`, { suppressNavigationErrors: true });
   const store = createStore(t);
   const connect = t.mock.fn();
+  const navigation = { location: "" };
 
   bindConnectPageActions({
     doc: window.document,
-    win: window,
+    win: navigation,
     store,
     connect,
     guestConnectCommand: "connect visitor"
   });
   bindConnectPanelNavigation({ doc: window.document });
 
-  window.document.dispatchEvent(new window.KeyboardEvent("keypress", { key: "Enter", bubbles: true }));
+  const username = window.document.getElementById("moo-username");
+  const password = window.document.getElementById("moo-password");
+  const press = (key, shiftKey = false) => password.dispatchEvent(new window.KeyboardEvent("keypress", { key, shiftKey, bubbles: true }));
+  press("x");
+  press("Enter", true);
+  password.value = "";
+  press("Enter");
+  password.value = "pw";
+  username.value = "";
+  press("Enter");
+  assert.equal(connect.mock.callCount(), 0, "unrelated keys and incomplete credentials must leave Connect idle");
+  username.value = "hero";
+  press("Enter");
+  assert.equal(connect.mock.callCount(), 1);
   window.document.getElementById("connect_as").click();
   window.document.getElementById("connect_now").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.querySelector(".btn-connect-guest").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.querySelector(".btn-connect-other").dispatchEvent(new window.Event("click", { cancelable: true }));
-  window.document.getElementById("next_btn").dispatchEvent(new window.Event("click", { cancelable: true }));
+  const guest = new window.Event("click", { cancelable: true });
+  window.document.querySelector(".btn-connect-guest").dispatchEvent(guest);
+  assert.equal(guest.defaultPrevented, true);
+  assert.equal(navigation.location, "/player-client/");
+  navigation.location = "";
+  const manual = new window.Event("click", { cancelable: true });
+  window.document.querySelector(".btn-connect-other").dispatchEvent(manual);
+  assert.equal(manual.defaultPrevented, true);
+  assert.equal(navigation.location, "/player-client/");
+  const next = new window.Event("click", { cancelable: true });
+  window.document.getElementById("next_btn").dispatchEvent(next);
+  assert.equal(next.defaultPrevented, true);
 
   assert.equal(connect.mock.callCount(), 3);
   assert.deepEqual(store.put.mock.calls[0].arguments, ["dc-initial-command", "connect visitor"]);
@@ -337,7 +572,9 @@ test("connect page actions support enter, connect_as, guests, and panel navigati
   assert.ok(!window.document.getElementById("contact_panel").classList.contains("hidden-panel"));
   assert.ok(window.document.getElementById("address_panel").classList.contains("hidden-panel"));
 
-  window.document.getElementById("back_btn").dispatchEvent(new window.Event("click", { cancelable: true }));
+  const back = new window.Event("click", { cancelable: true });
+  window.document.getElementById("back_btn").dispatchEvent(back);
+  assert.equal(back.defaultPrevented, true);
 
   assert.ok(window.document.getElementById("contact_panel").classList.contains("hidden-panel"));
   assert.ok(!window.document.getElementById("address_panel").classList.contains("hidden-panel"));

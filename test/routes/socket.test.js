@@ -50,6 +50,7 @@ async function loadRoute(options = {}) {
 
 test("error utility logs via stub logger", async (t) => {
   const messages = { error: [], debug: [] };
+  const debug = t.mock.method(logger, "debug", () => {});
   const childMock = t.mock.method(logger, "child", () => ({
     error: msg => messages.error.push(msg),
     debug: msg => messages.debug.push(msg),
@@ -60,36 +61,35 @@ test("error utility logs via stub logger", async (t) => {
   route.error(err);
   assert.deepEqual(messages.error, [err]);
   assert.ok(messages.debug.includes("args:"));
+  assert.deepEqual(childMock.mock.calls.at(-1).arguments, [{ namespace: "controllers/socket" }]);
+  assert.match(debug.mock.calls[0].arguments[0], /Error: boom/);
   childMock.mock.restore();
 });
 
-test("handles net.connect failure", async () => {
+test("handles net.connect failure and releases the provisional socket", async (t) => {
   const moo = new EventEmitter();
   const err = new Error("connect fail");
-  const original = {
-    connect: net.connect,
-    reverse: dns.promises.reverse,
-    child: logger.child,
-  };
   const errorLogs = [];
-  logger.child = () => ({
-    error: msg => errorLogs.push(msg),
+  t.mock.method(logger, "child", () => ({
+    error: (message) => errorLogs.push(message),
     info: () => {},
-    debug: () => {},
-  });
-  net.connect = () => {
+    debug: () => {}
+  }));
+  t.mock.method(net, "connect", () => {
     process.nextTick(() => moo.emit("error", err));
     return moo;
-  };
-  dns.promises.reverse = async () => ["host"];
+  });
+  const reverse = t.mock.method(dns.promises, "reverse", async () => ["host"]);
   const route = await loadRoute();
   const { socket, events } = createSocket();
   await route.connection(socket);
-  assert.ok(errorLogs.some(m => m.includes("error while connecting to moo")));
-  assert.ok(events.some(e => e[0] === "error" && e[1] === err.toString()));
-  net.connect = original.connect;
-  dns.promises.reverse = original.reverse;
-  logger.child = original.child;
+
+  assert.ok(errorLogs.some((message) => message.includes("error while connecting to moo")));
+  assert.ok(errorLogs.some((message) => message.includes("ERR 127.0.0.1") && message.endsWith("connect fail")));
+  assert.deepEqual(events, [["error", err.toString()]]);
+  assert.equal(reverse.mock.callCount(), 0);
+  assert.equal(socket.listenerCount("disconnect"), 0);
+  assert.equal(moo.listenerCount("data"), 0);
 });
 
 test("connection emits error when connect handshake times out", async (t) => {
@@ -209,6 +209,50 @@ test("connection uses query host/port only when multi-mud is enabled", async () 
   await fs.rm(metricsPath, { force: true });
 });
 
+test("disconnect during connection setup releases the transport without starting a session", async (t) => {
+  for (const stage of ["pending", "transport ready", "already disconnected"]) {
+    await t.test(stage, { timeout: 1000 }, async (t) => {
+      const mud = new EventEmitter();
+      mud.destroy = t.mock.fn();
+      t.mock.method(net, "connect", () => mud);
+      const reverse = t.mock.method(dns.promises, "reverse", async () => []);
+      const { connection } = await loadRoute({ multiMud: false, mudTlsEnabled: false });
+      const { socket, events } = createSocket();
+
+      const pending = connection(socket);
+      if (stage === "pending") socket.emit("disconnect");
+      mud.emit("connect");
+      if (stage === "transport ready") socket.emit("disconnect");
+      if (stage === "already disconnected") socket.disconnected = true;
+      await pending;
+
+      assert.equal(mud.destroy.mock.callCount(), 1);
+      assert.equal(reverse.mock.callCount(), 0);
+      assert.equal(mud.listenerCount("data"), 0);
+      assert.equal(socket.listenerCount("disconnect"), 0);
+      assert.deepEqual(events.filter(([event]) => event !== "disconnect"), []);
+    });
+  }
+});
+
+test("the socket route strips and logs Telnet negotiation while forwarding text", async (t) => {
+  const mud = new EventEmitter();
+  t.mock.method(net, "connect", () => mud);
+  t.mock.method(dns.promises, "reverse", async () => []);
+  const debug = t.mock.fn();
+  t.mock.method(logger, "child", () => ({ debug, info() {} }));
+  const { connection } = await loadRoute({ multiMud: false, mudTlsEnabled: false });
+  const { socket, events } = createSocket();
+
+  const pending = connection(socket);
+  mud.emit("connect");
+  await pending;
+  mud.emit("data", Buffer.concat([Buffer.from([255, 251, 1]), Buffer.from("fixture text")]));
+
+  assert.deepEqual(events.filter(([event]) => event === "data"), [["data", "fixture text"]]);
+  assert.ok(debug.mock.calls.some(({ arguments: [message] }) => message === "telnet iac command: WILL 1"));
+});
+
 test("connection selects TLS connector from single-MUD env config", async () => {
   const moo = new EventEmitter();
   moo.write = () => {};
@@ -234,7 +278,7 @@ test("connection selects TLS connector from single-MUD env config", async () => 
   const { socket } = createSocket();
   socket.handshake.query = { host: "example.net", port: "8888", transport_mode: "tcp" };
   const pending = route.connection(socket);
-  moo.emit("connect");
+  moo.emit("secureConnect");
   await pending;
 
   assert.equal(netCalls.length, 0);
@@ -271,7 +315,7 @@ test("connection honors multi-mud TLS query only when feature is enabled", async
   const { socket: tlsSocket } = createSocket();
   tlsSocket.handshake.query = { host: "secure.example", port: "6697", transport_mode: "tls" };
   const pendingTls = enabledRoute.connection(tlsSocket);
-  moo.emit("connect");
+  moo.emit("secureConnect");
   await pendingTls;
 
   const disabledRoute = await loadRoute({ multiMud: true, mudTlsEnabled: false });
@@ -330,7 +374,8 @@ test("logUser formats info messages", async (t) => {
   const route = await loadRoute();
   const { socket } = createSocket();
   route.logUser(socket, "HI", ["there"]);
-  assert.deepEqual(entries, ["HI 127.0.0.1 there"]);
+  route.logUser(socket);
+  assert.deepEqual(entries, ["HI 127.0.0.1 there", " 127.0.0.1"]);
   childMock.mock.restore();
 });
 
@@ -358,6 +403,22 @@ test("logError logs error details", async (t) => {
   assert.match(msg, /fail/);
   assert.equal(obj, err);
   childMock.mock.restore();
+});
+
+test("network error codes remain visible for connections without device details", async (t) => {
+  const error = t.mock.fn();
+  t.mock.method(logger, "child", () => ({ error }));
+  const route = await loadRoute();
+  const { socket } = createSocket();
+  const failure = { code: "ENOTFOUND" };
+
+  route.logError(socket, failure);
+  route.logError(socket, new Error(""));
+
+  const { arguments: [message, detail] } = error.mock.calls[0];
+  assert.equal(message, "ERR 127.0.0.1 Other 0.0.0    ENOTFOUND");
+  assert.equal(detail, failure);
+  assert.equal(error.mock.calls[1].arguments[0], "ERR 127.0.0.1 Other 0.0.0    ");
 });
 
 test("logUser handles error objects", async (t) => {
@@ -457,7 +518,7 @@ test("dns reverse handling", async (t) => {
     moo.emit("connect");
     await p;
     assert.equal(socket.hostname, "host.name");
-    assert.ok(infoLogs.some(m => m.includes("DNS") && m.includes("host.name")));
+    assert.ok(infoLogs.includes("DNS 127.0.0.1 host.name "));
     net.connect = original.connect;
     dns.promises.reverse = original.reverse;
     logger.child = original.child;
@@ -710,7 +771,7 @@ test("moo and socket events", async (t) => {
 });
 
 test("socket route connection lifecycle", async (t) => {
-  await t.test("forwards data and shortens URLs", async () => {
+  await t.test("forwards data and shortens URLs", async t => {
     const moo = new EventEmitter();
     moo.write = (data, enc, cb) => { if (cb) cb(); };
     moo.end = () => { moo.emit("end"); };
@@ -719,8 +780,17 @@ test("socket route connection lifecycle", async (t) => {
       connect: net.connect,
       reverse: dns.promises.reverse,
     };
-    net.connect = () => moo;
+    net.connect = (options, ...args) => {
+      // Leave native fetch's connection available to the HTTP interceptor.
+      if (options?.host === config.moo.host && options.port === config.moo.port) return moo;
+      return original.connect(options, ...args);
+    };
     dns.promises.reverse = async () => ["host"];
+    t.after(() => {
+      net.connect = original.connect;
+      dns.promises.reverse = original.reverse;
+      nock.cleanAll();
+    });
 
     const longUrl = "http://example.com/" + "a".repeat(60);
 
@@ -747,11 +817,7 @@ test("socket route connection lifecycle", async (t) => {
     });
     const lastData = events.filter(e => e[0] === "data").pop();
     assert.equal(lastData[1], `https://${config.shorten.domain}/abc`);
-    assert.ok(scope.isDone());
-
-    net.connect = original.connect;
-    dns.promises.reverse = original.reverse;
-    nock.cleanAll();
+    scope.done();
   });
 
   await t.test("marker response falls back to userIp when hostname is not present", async () => {
@@ -788,7 +854,7 @@ test("socket route connection lifecycle", async (t) => {
     dns.promises.reverse = original.reverse;
   });
 
-  await t.test("handles moo.write throwing based on activity", async () => {
+  await t.test("reports active write errors and ignores input after the session ends", async () => {
     const moo = new EventEmitter();
     const err = new Error("write fail");
     moo.write = () => { throw err; };
@@ -826,7 +892,7 @@ test("socket route connection lifecycle", async (t) => {
     socket.isActive = false;
     socket.emit("input", "look");
     await new Promise(r => setImmediate(r));
-    assert.equal(errorLogs.filter(m => m === err.stack).length, 2);
+    assert.equal(errorLogs.filter(m => m === err.stack).length, 1);
     assert.equal(events.filter(e => e[0] === "error").length, errorCount);
 
     net.connect = original.connect;
@@ -877,10 +943,9 @@ test("socket route connection lifecycle", async (t) => {
     moo.emit("connect");
     await p;
 
-    let writeCalled = 0;
     socket.emit("input", "@quit");
     await new Promise(r => setImmediate(r));
-    writeCalled = writes.length;
+    const writeCalled = writes.length;
 
     assert.equal(writeCalled, 1);
     assert.ok(writes.includes("@quit\r\n"));
@@ -1335,7 +1400,8 @@ test("socket route connection lifecycle", async (t) => {
     const p = route.connection(socket);
     moo.emit("connect");
     await p;
-    assert.ok(infoLogs.some(m => m.includes("5.6.7.8") && m.includes("iPhone")));
+    assert.ok(infoLogs.some(m => m.startsWith("HI ") && m.includes("5.6.7.8") && m.includes("iPhone")));
+    assert.ok(infoLogs.some(m => m.startsWith("DNS 5.6.7.8 resolved.host") && m.includes("iPhone")));
 
     const err = new Error("fail");
     moo.emit("error", err);
@@ -1390,10 +1456,7 @@ test("socket route connection lifecycle", async (t) => {
     const p = route.connection(socket);
     moo.emit("connect");
     await p;
-    const hiLog = infoLogs.find(m => m.startsWith("HI "));
-    assert.ok(hiLog);
-    const occurrences = (hiLog.match(/Other 0\.0\.0/g) || []).length;
-    assert.equal(occurrences, 1);
+    assert.ok(infoLogs.includes("HI  5.6.7.8 Other 0.0.0   "));
 
     net.connect = original.connect;
     dns.promises.reverse = original.reverse;
@@ -1404,4 +1467,74 @@ test("socket route connection lifecycle", async (t) => {
       delete config.node.socketProxied;
     }
   });
+});
+
+test("provisional socket handles browser disconnect, game termination, and successful DNS", async (t) => {
+  for (const action of ["browser disconnect", "late DNS failure", "game end", "game close", "establish"]) {
+    await t.test(action, { timeout: 1000 }, async (t) => {
+      const lookup = Promise.withResolvers();
+      const logEntries = [];
+      t.mock.method(logger, "child", () => ({
+        info: (message) => logEntries.push(message),
+        error: (message) => logEntries.push(message),
+        debug: (message) => logEntries.push(message)
+      }));
+      const moo = new EventEmitter();
+      moo.destroy = t.mock.fn(() => { moo.emit("close"); });
+      t.mock.method(net, "connect", () => {
+        process.nextTick(() => moo.emit("connect"));
+        return moo;
+      });
+      const reverse = t.mock.method(dns.promises, "reverse", () => lookup.promise);
+      const { connection } = await loadRoute({ multiMud: false, mudTlsEnabled: false });
+      const { socket, events } = createSocket();
+      let settled = false;
+      const starting = connection(socket);
+      starting.then(() => { settled = true; }, () => {});
+      await new Promise(setImmediate);
+      assert.deepEqual(reverse.mock.calls.map(({ arguments: args }) => args), [["127.0.0.1"]]);
+      assert.equal(settled, false, "connection remains provisional while DNS is pending");
+      assert.equal(moo.listenerCount("data"), 0);
+
+      const rejectedAfterDisconnect = action === "late DNS failure";
+      const browserDisconnected = action === "browser disconnect" || rejectedAfterDisconnect;
+      if (browserDisconnected) socket.emit("disconnect", "transport close");
+      if (action === "game end") {
+        moo.emit("end");
+        assert.deepEqual(events, [["disconnected"]]);
+      }
+      if (action === "game close") moo.emit("close");
+      if (rejectedAfterDisconnect) {
+        lookup.reject(Object.assign(new Error("fixture reverse lookup failed"), { code: "ENOTFOUND" }));
+      } else {
+        lookup.resolve(["resolved.fixture.invalid"]);
+      }
+      await starting;
+      assert.equal(settled, true);
+      assert.equal(moo.listenerCount("close"), 1);
+      assert.equal(moo.listenerCount("end"), 1);
+      assert.equal(socket.listenerCount("disconnect"), 1);
+
+      if (action === "establish") {
+        assert.equal(socket.hostname, "resolved.fixture.invalid");
+        assert.equal(socket.isActive, true);
+        moo.emit("data", Buffer.from("fresh output\n"));
+        moo.emit("end");
+        moo.emit("close");
+        assert.deepEqual(events.map(([event]) => event), ["connected", "data", "disconnected"]);
+      } else {
+        assert.equal(socket.hostname, "127.0.0.1");
+        assert.equal(Boolean(socket.isActive), false);
+        assert.equal(moo.listenerCount("data"), 0);
+        moo.emit("data", Buffer.from("stale output\n"));
+        assert.deepEqual(events.map(([event]) => event), browserDisconnected ? ["disconnect"] : ["disconnected"]);
+        assert.equal(moo.destroy.mock.callCount(), browserDisconnected ? 1 : 0);
+        if (action === "game end") {
+          moo.emit("close");
+          assert.deepEqual(events, [["disconnected"]]);
+        }
+        assert.ok(!logEntries.some((message) => /DNS|fixture reverse lookup failed/.test(message)));
+      }
+    });
+  }
 });

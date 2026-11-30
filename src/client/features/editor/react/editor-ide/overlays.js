@@ -14,9 +14,7 @@ export function buildOverlayPayloadUpdate({ data, kind }) {
   const payload = data.payload ?? {};
   return {
     cacheKeys: getOverlayCacheKeys(objectId, itemName, payload),
-    itemName,
     kind,
-    objectId,
     payload
   };
 }
@@ -27,8 +25,7 @@ export function applyOverlayPayload({ overlayCache, setHoverOverlay, update }) {
   setHoverOverlay((state) =>
     state
       && state.kind === update.kind
-      && state.objectId === update.objectId
-      && state.itemName === update.itemName
+      && update.cacheKeys.includes(`${state.objectId}::${state.itemName}`)
       ? { ...state, loading: false, payload: update.payload }
       : state
   );
