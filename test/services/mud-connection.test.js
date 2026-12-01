@@ -3,6 +3,37 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { connectToMud } from "../../src/services/mud-connection.js";
 
+test("public-only dialing blocks private literals before either transport starts", async (t) => {
+  const dial = t.mock.fn();
+  for (const useTls of [false, true]) {
+    await assert.rejects(connectToMud({
+      host: "127.0.0.1", port: 7777, publicOnly: true, useTls, netConnect: dial, tlsConnect: dial
+    }), { code: "MUD_DESTINATION_BLOCKED" });
+  }
+  assert.equal(dial.mock.callCount(), 0);
+});
+
+test("public-only TLS retains the game hostname for certificate validation", async () => {
+  const stream = new EventEmitter();
+  const pending = connectToMud({
+    host: "secure.example", port: 6697, publicOnly: true, useTls: true,
+    tlsConnect(options) {
+      assert.equal(options.host, "secure.example");
+      assert.equal(options.servername, "secure.example");
+      assert.equal(typeof options.lookup, "function");
+      return stream;
+    }
+  });
+  stream.emit("secureConnect");
+  assert.equal(await pending, stream);
+});
+
+test("public-only dialing rejects localhost after OS name resolution", async () => {
+  await assert.rejects(connectToMud({ host: "localhost", port: 7777, publicOnly: true }), {
+    code: "MUD_DESTINATION_BLOCKED"
+  });
+});
+
 test("connectToMud resolves connected tcp stream and clears timeout", async (t) => {
   const stream = new EventEmitter();
   const clearTimeoutMock = t.mock.method(global, "clearTimeout", t.mock.fn());

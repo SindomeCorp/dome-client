@@ -156,7 +156,18 @@ export function setupSocket({
     if (client.socket === ioSocket && sessionActive) client.parseSocketData?.(part);
   });
   ioSocket.on("error", (e) => {
-    if (client.socket === ioSocket) client.health?.handleSocketError(e);
+    if (client.socket !== ioSocket) return;
+    if (e?.code === "MUD_DESTINATION_BLOCKED") {
+      const message = "Multi-MUD connections require a public game address.";
+      if (client.outputWindows) client.outputWindows.appendLocal(message + "\n");
+      else if (client.buffer) {
+        const line = doc.createElement("div");
+        line.textContent = message;
+        client.buffer.append(line);
+      }
+      return;
+    }
+    client.health?.handleSocketError(e);
   });
 
   return ioSocket;

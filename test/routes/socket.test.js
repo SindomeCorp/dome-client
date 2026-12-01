@@ -192,6 +192,7 @@ test("connection uses query host/port only when multi-mud is enabled", async () 
   await p1;
   assert.equal(connectCalls[0]?.host, "example.org");
   assert.equal(connectCalls[0]?.port, 7777);
+  assert.equal(typeof connectCalls[0]?.lookup, "function");
 
   const singleRoute = await loadRoute({ multiMud: false });
   const { socket: singleSocket } = createSocket();
@@ -201,6 +202,7 @@ test("connection uses query host/port only when multi-mud is enabled", async () 
   await p2;
   assert.equal(connectCalls[1]?.host, config.moo.host);
   assert.equal(connectCalls[1]?.port, config.moo.port);
+  assert.equal(connectCalls[1]?.lookup, undefined);
 
   net.connect = original.connect;
   dns.promises.reverse = original.reverse;
@@ -362,6 +364,18 @@ test("connection falls back to configured host/port for invalid query port", asy
 
   net.connect = original.connect;
   dns.promises.reverse = original.reverse;
+});
+
+test("multi-MUD rejects private targets and reports a destination policy error", async (t) => {
+  const dial = t.mock.method(net, "connect", () => assert.fail("private host reached the dialer"));
+  const route = await loadRoute({ multiMud: true });
+  const { socket } = createSocket();
+  socket.handshake.query = { host: "10.0.0.1", port: "7777" };
+  let error;
+  socket.on("error", (value) => { error = value; });
+  await route.connection(socket);
+  assert.equal(dial.mock.callCount(), 0);
+  assert.deepEqual(error, { code: "MUD_DESTINATION_BLOCKED" });
 });
 
 test("logUser formats info messages", async (t) => {

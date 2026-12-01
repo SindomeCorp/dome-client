@@ -1,6 +1,7 @@
 /* eslint indent: ["error", 2], quotes: ["error", "double"], semi: ["error", "always"] */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { BlockList, isIP } from "node:net";
 import { EventEmitter, once } from "node:events";
 import { io as createSocketClient } from "socket.io-client";
 import nock from "nock";
@@ -111,6 +112,8 @@ async function bootSocketServer(t, { shortenEnabled = false, shortenImpl } = {})
   });
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         const conn = makeMooConnection();
         mooConnections.push(conn);
@@ -207,6 +210,8 @@ test("integration: disconnect without @quit writes quit once even if disconnect 
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -274,6 +279,8 @@ test("integration: shorten failures do not block socket data flow", async (t) =>
   moo.end = () => {};
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -338,6 +345,8 @@ test("integration: shorten-on applies successful url shortening transform", asyn
   moo.end = () => {};
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -408,6 +417,8 @@ test("integration: multi-mud handshake uses query host/port, falls back on inval
   const connections = [];
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect(options) {
         calls.push(options);
         const conn = new EventEmitter();
@@ -494,6 +505,8 @@ test("integration: socketProxied uses x-forwarded-for for dome-client-user marke
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => conn.emit("connect"));
         return conn;
@@ -578,6 +591,8 @@ test("integration: moo connect failure emits socket error event", async (t) => {
   });
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         const failConn = new EventEmitter();
         failConn.write = () => true;
@@ -622,6 +637,8 @@ test("integration: null socket input emits no input error and does not write to 
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -675,6 +692,8 @@ test("integration: moo end event emits a single disconnected event", async (t) =
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -727,6 +746,8 @@ test("integration: moo runtime error after connect emits socket error", async (t
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
@@ -781,6 +802,8 @@ test("integration: socketProxied handles x-forwarded-for proxy chains consistent
 
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         process.nextTick(() => moo.emit("connect"));
         return moo;
