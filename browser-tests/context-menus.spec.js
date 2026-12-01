@@ -1592,6 +1592,9 @@ test("context menus: profile notice is a centered translucent overlay without st
   const notice = page.locator("#context-menu-notice");
   await expect(notice).toBeHidden();
   await expect(notice).toHaveCSS("visibility", "visible");
+  await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"player\"\n");
+  await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Player (selected by server)");
+  await expect(notice).toBeEmpty();
   await page.locator("#inputBuffer").focus();
   await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%\"programmer\"\n");
   await expect(notice).toHaveText("Switched to Programmer context menus.");
@@ -1634,28 +1637,27 @@ test("context menus: a replacement profile notice gets its full display time", a
   const activeProfile = page.locator("#context-menu-active");
   await expect(activeProfile).toHaveText("Active Profile: Player (Fallback)");
 
-  await page.locator("#button-client-options").click();
-  await page.locator("#client-options-tab-context").click();
-  await page.locator("#context-menu-override").check();
-  const profiles = page.locator("#context-menu-profile");
-  await expect(profiles).toBeEnabled();
-
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(time.getTime() + 1000));
   const notice = page.locator("#context-menu-notice");
-  await profiles.selectOption("programmer");
-  await expect(notice).toHaveText("Switched to Programmer context menus.");
+  const selectServerProfile = async (id, label) => {
+    await socketFeed(page, "#$# SDWC%%CONTEXT-PROFILE%%" + JSON.stringify(id) + "\n");
+    await expect.poll(async () => {
+      await page.clock.runFor(50);
+      return notice.textContent();
+    }).toBe("Switched to " + label + " context menus.");
+  };
+  await selectServerProfile("programmer", "Programmer");
   await page.clock.runFor(3000);
-  await profiles.selectOption("gm");
-  await expect(notice).toHaveText("Switched to GM context menus.");
+  await selectServerProfile("gm", "GM");
 
   await page.clock.runFor(1100);
   await expect(notice).toHaveText("Switched to GM context menus.");
   await expect(notice).toBeVisible();
   await page.clock.runFor(2900);
   await expect(notice).toBeEmpty();
-  await expect(activeProfile).toHaveText("Active Profile: GM (Override)");
+  await expect(activeProfile).toHaveText("Active Profile: GM (selected by server)");
 });
 
 test("context menus: Programmer override opens reference actions on the first right-click without automatic selection", async ({ page }) => {

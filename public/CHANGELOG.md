@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-01
+
+### Fixed
+- Show context-menu profile notices only when the server selects a different profile from the one the client would otherwise use.
+
 ## 2026-11-28
 
 ### Fixed
