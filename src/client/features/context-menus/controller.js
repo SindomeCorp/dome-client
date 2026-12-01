@@ -21,6 +21,7 @@ export function setupContextMenus({ client, doc = document, win = window, matche
   let fileProfiles = new Set(profileLoader ? [] : ["player"]);
   let fileDocuments = [];
   let serverRequest = 0;
+  let appliedServerRequest = 0;
   let session = 0;
   let prefs = { override: false, profile: "player", underline: false };
   let noticeTimer;
@@ -33,11 +34,15 @@ export function setupContextMenus({ client, doc = document, win = window, matche
   }
   const select = (id) => snapshot.profiles.get(id);
   const serverChoice = (id) => typeof id === "string" && select(id) && (!Object.hasOwn(contextProfileRegistry, id) || fileProfiles.has(id)) ? id : null;
-  const active = () => {
+  const optionsProfile = () => {
     if (prefs.override && select(prefs.profile)) return { profile: select(prefs.profile), source: "Override" };
-    if (select(server)) return { profile: select(server), source: "selected by server" };
     const profile = select("player") || snapshot.profiles.values().next().value || null;
     return { profile, source: profile ? "Fallback" : "Disabled" };
+  };
+  const active = () => {
+    const options = optionsProfile();
+    if (options.source !== "Override" && select(server)) return { profile: select(server), source: "selected by server" };
+    return options;
   };
   let previous = active().profile?.id;
   function report(message) {
@@ -49,8 +54,10 @@ export function setupContextMenus({ client, doc = document, win = window, matche
     try { win.localStorage.setItem(CONTEXT_MENUS_KEY + "-preferences", JSON.stringify(prefs)); }
     catch { report("Context menu preferences could not be saved in this browser."); }
   }
-  function refresh() {
+  function refresh({ serverSelection = false } = {}) {
     const state = active();
+    const newServerSelection = serverSelection && server && serverRequest !== appliedServerRequest;
+    if (newServerSelection) appliedServerRequest = serverRequest;
     const label = doc.querySelector("#context-menu-active");
     if (label) label.textContent = state.profile ? "Active Profile: " + state.profile.label + " (" + state.source + ")" : "Active Profile: Disabled (no profiles available)";
     const override = doc.querySelector("#context-menu-override");
@@ -80,9 +87,13 @@ export function setupContextMenus({ client, doc = document, win = window, matche
       const notice = doc.querySelector("#context-menu-notice");
       if (notice) {
         win.clearTimeout(noticeTimer);
-        notice.textContent = state.profile ? "Switched to " + state.profile.label + " context menus." : "Context menus disabled.";
-        notice.hidden = false;
-        noticeTimer = win.setTimeout(() => { notice.textContent = ""; }, 4000);
+        if (newServerSelection && state.source === "selected by server" && state.profile.id !== optionsProfile().profile?.id) {
+          notice.textContent = "Switched to " + state.profile.label + " context menus.";
+          notice.hidden = false;
+          noticeTimer = win.setTimeout(() => { notice.textContent = ""; }, 4000);
+        } else if (notice.textContent) {
+          notice.textContent = "";
+        }
       }
     }
     previous = state.profile?.id;
@@ -145,11 +156,11 @@ export function setupContextMenus({ client, doc = document, win = window, matche
       if (!select(server)) server = null;
       if (persist) {
         try { win.localStorage.setItem(CONTEXT_MENUS_KEY, JSON.stringify(config)); }
-        catch { report("Rules loaded for this session, but browser storage failed."); refresh(); return true; }
+        catch { report("Rules loaded for this session, but browser storage failed."); refresh({ serverSelection: true }); return true; }
         savePreferences();
       }
       report(warning);
-      refresh();
+      refresh({ serverSelection: true });
       return true;
     } catch (error) {
       candidate?.destroy();
@@ -161,7 +172,7 @@ export function setupContextMenus({ client, doc = document, win = window, matche
         // OOB may arrive while a reload is pending. Even on rollback, apply its
         // latest recognized choice using the retained, validated snapshot.
         server = serverChoice(requestedServer);
-        refresh();
+        refresh({ serverSelection: true });
       }
     }
   }
@@ -200,7 +211,7 @@ export function setupContextMenus({ client, doc = document, win = window, matche
             fileProfiles.add(id);
             server = serverChoice(id);
             report("");
-            refresh();
+            refresh({ serverSelection: true });
             return;
           }
           const documents = [...fileDocuments.filter((document) => document.id !== id), document];
@@ -223,7 +234,7 @@ export function setupContextMenus({ client, doc = document, win = window, matche
       server = serverChoice(requestedServer);
       if (!server) requestedServer = null;
       if (!server) report("Unknown or invalid server context profile; using Options selection.");
-      refresh();
+      refresh({ serverSelection: true });
     },
     resetSession() {
       serverRequest++;

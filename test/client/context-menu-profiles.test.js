@@ -205,6 +205,50 @@ test("file loader fetches only exact registry paths and rejects missing, malform
   }
 });
 
+test("only a server selection that changes the Options profile shows a notice", async (t) => {
+  const documents = await files();
+  const load = async (ids) => ({ documents: documents.filter(({ id }) => !ids || ids.includes(id)), errors: [] });
+  const { controller, window } = await app(t, load);
+  const notice = window.document.querySelector("#context-menu-notice");
+  await controller.ready;
+  assert.equal(controller.active().source, "Fallback");
+  assert.equal(notice.textContent, "");
+
+  await controller.setServerProfile("player");
+  assert.equal(controller.active().source, "selected by server");
+  assert.equal(notice.textContent, "");
+
+  controller.update({ override: true, profile: "programmer" });
+  await controller.setServerProfile("gm");
+  assert.equal(controller.active().profile.id, "programmer");
+  assert.equal(notice.textContent, "");
+  controller.update({ override: false });
+  assert.equal(controller.active().profile.id, "gm");
+  assert.equal(notice.textContent, "");
+
+  controller.resetSession();
+  await controller.setServerProfile("gm");
+  assert.equal(notice.textContent, "Switched to GM context menus.");
+  controller.resetSession();
+  assert.equal(notice.textContent, "");
+});
+
+test("a server selection received during startup is compared with the loaded fallback", async (t) => {
+  const documents = await files();
+  for (const requested of ["player", "gm"]) {
+    const startup = Promise.withResolvers();
+    const { controller, window } = await app(t, async (ids) => ids
+      ? { documents: documents.filter(({ id }) => ids.includes(id)), errors: [] }
+      : startup.promise);
+    const selection = controller.setServerProfile(requested);
+    startup.resolve({ documents, errors: [] });
+    await selection;
+    assert.equal(controller.active().profile.id, requested);
+    const notice = window.document.querySelector("#context-menu-notice");
+    assert.equal(notice.textContent, requested === "gm" ? "Switched to GM context menus." : "");
+  }
+});
+
 test("file selection reuses compiled revisions, falls back on failure, preserves override and reloads atomically", async (t) => {
   let documents = await files();
   let fail = false;

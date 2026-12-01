@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## 2026-12-01
 
 ### Fixed
+- Show context-menu profile notices only when the server selects a different profile from the one the client would otherwise use.
 - Show blocked multi-MUD connection messages in the game output even when the status service is disabled.
 
 ## 2026-11-30

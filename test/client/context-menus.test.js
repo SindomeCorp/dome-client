@@ -367,7 +367,7 @@ test("context menu teardown stops the notice timer and detaches Options and outp
   const scheduled = t.mock.method(window, "setTimeout");
   const cancelled = t.mock.method(window, "clearTimeout");
   const match = t.mock.method(controller, "match");
-  controller.update({ override: true, profile: "fixture" });
+  await controller.setServerProfile("fixture");
   const notice = scheduled.mock.calls.find(({ arguments: args }) => args[1] === 4000);
   assert.ok(notice);
   assert.match(doc.querySelector("#context-menu-notice").textContent, /Fixture role/);
@@ -377,9 +377,9 @@ test("context menu teardown stops the notice timer and detaches Options and outp
   assert.ok(removeOutputListener.mock.calls.some(({ arguments: args }) => args[0] === "contextmenu"));
   assert.ok(cancelled.mock.calls.some(({ arguments: args }) => args[0] === notice.result));
   const checkbox = doc.querySelector("#context-menu-override");
-  checkbox.checked = false;
+  checkbox.checked = true;
   checkbox.dispatchEvent(new window.Event("change"));
-  assert.equal(controller.preferences.override, true);
+  assert.equal(controller.preferences.override, false);
 
   row.textContent = "After teardown #123";
   await new Promise((resolve) => window.setTimeout(resolve, 0));
