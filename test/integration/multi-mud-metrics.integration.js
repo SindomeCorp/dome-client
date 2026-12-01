@@ -1,6 +1,7 @@
 /* eslint indent: ["error", 2], quotes: ["error", "double"], semi: ["error", "always"] */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { BlockList, isIP } from "node:net";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -122,6 +123,8 @@ async function bootMultiMudServer(t, { shouldFail = false } = {}) {
   });
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         return shouldFail ? createFailingMooConnection() : createMockMooConnection();
       }

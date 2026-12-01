@@ -1,6 +1,7 @@
 /* eslint indent: ["error", 2], quotes: ["error", "double"], semi: ["error", "always"] */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { BlockList, isIP } from "node:net";
 import { EventEmitter } from "node:events";
 import { createSocket } from "../helpers/socket.js";
 
@@ -20,6 +21,8 @@ test("integration: socket chaos lifecycle preserves quit/disconnect invariants",
   const connections = [];
   moduleMock("node:net", {
     namedExports: {
+      BlockList,
+      isIP,
       connect() {
         const moo = new EventEmitter();
         moo.writes = [];

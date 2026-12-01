@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-01
+
+### Fixed
+- Show blocked multi-MUD connection messages in the game output even when the status service is disabled.
+
+## 2026-11-30
+
+### Fixed
+- Restrict multi-MUD connections to public game addresses, including when a hostname resolves to a private or local address.
+
 ## 2026-11-28
 
 ### Fixed

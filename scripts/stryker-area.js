@@ -20,11 +20,12 @@ const areas = {
   },
   "protocol": {
     mutate: [
-      "src/controllers/telnet-iac.js", "src/services/{mud-connection,socket-*,telnet-iac-processor}.js",
+      "src/controllers/telnet-iac.js", "src/services/{mud-connection,public-mud-address,socket-*,telnet-iac-processor}.js",
       "src/client/features/terminal/{socket-lifecycle,socket-output-protocol}.js"
     ],
     tests: [
-      "test/services/mud-connection.test.js", "test/services/socket-*.test.js", "test/services/telnet-iac-processor.test.js",
+      "test/services/mud-connection.test.js", "test/services/public-mud-address.test.js",
+      "test/services/socket-*.test.js", "test/services/telnet-iac-processor.test.js",
       "test/routes/socket.test.js", "test/integration/socket-*.integration.js",
       "test/client/socket-lifecycle.test.js", "test/client/socket-output-protocol.test.js"
     ]
