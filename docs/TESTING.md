@@ -199,6 +199,11 @@ The full profile above is the original server baseline. The named profiles
 cover the other application JavaScript and JSX without overlapping its targets.
 Run them after building the client, using the Node.js 26 runner described above.
 
+The npm overrides for `test-exclude` and `@stryker-mutator/core` select patched
+`glob` and `minimatch` releases while those tools still request older versions.
+When either tool updates its requirements, recheck the overrides with
+`npm audit`, coverage, and a focused mutation run.
+
 ```bash
 npm run test:mutation:area -- --list
 npm run test:mutation:area -- context-menus --dry-run

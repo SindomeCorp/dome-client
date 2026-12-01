@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+let storeImport = 0;
+
 async function setup(t, { fault } = {}) {
   const logs = { error: t.mock.fn(), warn: t.mock.fn(), info() {}, debug() {} };
   const loggerMock = t.mock.module("../../src/client/core/logger.js", { defaultExport: logs });
@@ -20,7 +22,7 @@ async function setup(t, { fault } = {}) {
     ls.removeItem.mock.mockImplementation(() => { throw new Error("fail"); });
   }
   Object.defineProperty(globalThis, "localStorage", { value: ls, configurable: true });
-  const mod = await import("../../src/client/core/store.js?c=" + Date.now());
+  const mod = await import("../../src/client/core/store.js?instance=" + ++storeImport);
   loggerMock.restore();
   t.after(() => {
     delete globalThis.localStorage;

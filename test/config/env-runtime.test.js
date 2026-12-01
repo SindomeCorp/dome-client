@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import dotenv from "dotenv";
 const envUrl = new URL("../../src/env.js", import.meta.url);
+let envImport = 0;
+const loadEnv = async () => (await import(`${envUrl.href}?instance=${++envImport}`)).default;
 
 test("uses git hash from command when GIT_HASH unset", async (t) => {
   const prevHash = process.env.GIT_HASH;
@@ -15,7 +17,7 @@ test("uses git hash from command when GIT_HASH unset", async (t) => {
     Buffer.from("cafebabe\n")
   );
   const configMock = t.mock.method(dotenv, "config", () => ({}));
-  const env = (await import(`${envUrl.href}?${Date.now()}`)).default;
+  const env = await loadEnv();
 
   assert.equal(env.GIT_HASH, "cafebabe");
   assert.equal(process.env.GIT_HASH, "cafebabe");
@@ -50,7 +52,7 @@ test("returns empty git hash and sets default log level when command fails", asy
     throw new Error("fail");
   });
   const configMock = t.mock.method(dotenv, "config", () => ({}));
-  const env = (await import(`${envUrl.href}?${Date.now()}`)).default;
+  const env = await loadEnv();
 
   assert.equal(env.GIT_HASH, "");
   assert.equal(env.LOG_LEVEL, "info");
@@ -81,7 +83,7 @@ test("uses provided GIT_HASH without calling git command", async (t) => {
 
   const execMock = t.mock.method(childProcess, "execSync", () => "cafebabe");
   const configMock = t.mock.method(dotenv, "config", () => ({}));
-  const env = (await import(`${envUrl.href}?${Date.now()}`)).default;
+  const env = await loadEnv();
 
   assert.equal(env.GIT_HASH, "deadbeef");
   assert.equal(process.env.GIT_HASH, "deadbeef");
@@ -108,12 +110,12 @@ test("honors LOG_LEVEL and defaults to info", async (t) => {
   delete process.env.LOG_LEVEL;
 
   const configMock = t.mock.method(dotenv, "config", () => ({}));
-  let env = (await import(`${envUrl.href}?${Date.now()}`)).default;
+  let env = await loadEnv();
   assert.equal(env.LOG_LEVEL, "info");
   assert.equal(process.env.LOG_LEVEL, "info");
 
   process.env.LOG_LEVEL = "debug";
-  env = (await import(`${envUrl.href}?${Date.now()}`)).default;
+  env = await loadEnv();
   assert.equal(env.LOG_LEVEL, "debug");
   assert.equal(process.env.LOG_LEVEL, "debug");
 
@@ -139,7 +141,7 @@ test("loads dotenv before validating declared settings", async (t) => {
     return {};
   });
 
-  const { default: env } = await import(`${envUrl.href}?dotenv=${Date.now()}`);
+  const env = await loadEnv();
   assert.equal(config.mock.callCount(), 1);
   assert.equal(env.NODE_PORT, 8123);
 });
