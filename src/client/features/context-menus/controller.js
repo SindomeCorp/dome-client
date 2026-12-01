@@ -1,4 +1,4 @@
-import { CONTEXT_MENUS_KEY, defaultContextMenus, validateContextMenus, interpolateCommand } from "../../../shared/context-menus.js";
+import { CONTEXT_MENUS_KEY, defaultContextMenus, validateContextMenus, interpolateCommand, interpolateCommandDraft } from "../../../shared/context-menus.js";
 import { createContextMatcher } from "./worker.js";
 import { bindContextOutput } from "./output.js";
 import { supportsContextUnderlines } from "./underlines.js";
@@ -256,6 +256,16 @@ export function setupContextMenus({ client, doc = document, win = window, matche
         if (client?.socketState !== 1 || !client.socket?.emit) throw new Error("Connect before sending a context command.");
         const rule = snapshot.rules.get(context.match.rule);
         client.socket.emit("input", interpolateCommand(action, rule, context.match.values));
+      } else if (action.type === "command-draft") {
+        if (context.kind !== "token") throw new Error("Selections cannot be used in commands.");
+        const input = client?.inputReader;
+        if (!input?.isConnected) throw new Error("The command input is not available here.");
+        const rule = snapshot.rules.get(context.match.rule);
+        const { command, caret } = interpolateCommandDraft(action, rule, context.match.values);
+        input.value = command;
+        if (context.doc !== input.ownerDocument) input.ownerDocument.defaultView?.focus();
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(caret, caret);
       } else if (action.action === "clipboard.copy") {
         return context.doc.defaultView.navigator.clipboard.writeText(context.text);
       } else if (action.action === "ide.open-scratch") {

@@ -165,7 +165,35 @@ The wildcard reads through the first closing bracket. Empty/whitespace-only name
 
 A game-command action has `id`, `label`, `type: "game-command"` and `template`. Choose your own readable label. To add another supported game command, add an action like the example's **List verbs**; no new client handler is required.
 
-Templates have only three constructs:
+To fill the command input without sending, use a command draft. For example,
+add this action to a verb rule that captures `object` and `verb`, such as
+the shipped Programmer verb rule:
+
+```json
+{
+  "id": "rename",
+  "label": "@rename",
+  "type": "command-draft",
+  "template": "@rename ${object}:${verb} to \"${cursor}\""
+}
+```
+
+Right-clicking `#123:inspect` and choosing `@rename` fills the normal command
+input with `@rename #123:inspect to ""` and places the caret between the quotes.
+The same rule works for `$object:inspect`. Type the new name and submit the command
+normally when ready. Choosing the menu item does not send anything.
+
+The shipped `@copy` action uses the same draft type with
+`"template": "@copy ${object}:${verb} to ${cursor}"`. It leaves a trailing space
+after `to` with the caret ready for a destination reference, without adding
+quotes. This marker is equivalent to omitting it because it is at the end.
+
+In a command draft, the optional `${cursor}` marker sets the caret position
+without inserting any text. With no marker, the caret goes at the end.
+A draft can have at most one marker and must use token captures, not selected
+text. Use `$$` to escape a literal dollar as in any command template.
+
+Command templates have these three standard constructs:
 
 | Construct | Meaning |
 | --- | --- |

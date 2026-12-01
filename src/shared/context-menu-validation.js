@@ -22,18 +22,26 @@ function label(value, path) {
   check(typeof value === "string" && value.trim() && value.length <= 120 && !controls.test(value), path, "expected readable text (1–120 characters)");
 }
 
-export function parseCommandTemplate(template, captures) {
+export function parseCommandTemplate(template, captures, { allowCursor = false } = {}) {
   check(typeof template === "string" && template.trim() && template.length <= 2048 && !controls.test(template), "template", "expected one nonempty command without control characters");
   const segments = [];
   let literal = "";
+  let seenCursor = false;
   for (let index = 0; index < template.length;) {
     if (template[index] !== "$") { literal += template[index++]; continue; }
     if (template[index + 1] === "$") { literal += "$"; index += 2; continue; }
     const match = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}/.exec(template.slice(index));
-    check(match && Object.hasOwn(captures, match[1]), "template", "expected $$ or a declared ${capture}");
+    const cursor = allowCursor && match?.[1] === "cursor";
+    check(match && (cursor || Object.hasOwn(captures, match[1])), "template", "expected $$ or a declared ${capture}");
     if (literal) segments.push({ literal });
     literal = "";
-    segments.push({ capture: match[1] });
+    if (cursor) {
+      check(!seenCursor, "template", "expected at most one cursor marker");
+      seenCursor = true;
+      segments.push({ cursor: true });
+    } else {
+      segments.push({ capture: match[1] });
+    }
     index += match[0].length;
   }
   if (literal) segments.push({ literal });
@@ -51,12 +59,21 @@ function checkChannelArgument(segments, captures) {
   check(segments.length === 2 && segments[0].literal === "@rewind " && captures[segments[1].capture] === "channel-name", "template", "channel-name requires @rewind followed by one whole-argument capture");
 }
 
-export function interpolateCommand(action, rule, values) {
+export function interpolateCommandDraft(action, rule, values) {
   check(validCaptures(rule, values), "captures", "missing or invalid typed capture");
-  if (action.type === "game-command") checkChannelArgument(action.segments, rule.captures);
-  const command = action.segments.map((part) => part.literal ?? values[part.capture]).join("");
+  if (action.type === "game-command" || action.type === "command-draft") checkChannelArgument(action.segments, rule.captures);
+  let command = "";
+  let caret;
+  for (const part of action.segments) {
+    if (part.cursor) caret = command.length;
+    else command += part.literal ?? values[part.capture];
+  }
   check(command.trim() && command.length <= 2048 && !controls.test(command), "command", "invalid single-line command");
-  return command;
+  return { command, caret: caret ?? command.length };
+}
+
+export function interpolateCommand(action, rule, values) {
+  return interpolateCommandDraft(action, rule, values).command;
 }
 
 function actions(items, captures, selection, path) {
@@ -68,10 +85,10 @@ function actions(items, captures, selection, path) {
     check(typeof item.id === "string" && identifier.test(item.id) && !ids.has(item.id), location, "invalid or duplicate action ID");
     ids.add(item.id);
     label(item.label, location + ".label");
-    if (item.type === "game-command") {
+    if (item.type === "game-command" || item.type === "command-draft") {
       check(!selection && item.action === undefined && item.input === undefined, location, "commands require token captures, never a selection");
       try {
-        const segments = parseCommandTemplate(item.template, captures);
+        const segments = parseCommandTemplate(item.template, captures, { allowCursor: item.type === "command-draft" });
         checkChannelArgument(segments, captures);
         return { ...item, segments };
       }

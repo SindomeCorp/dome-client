@@ -1693,7 +1693,7 @@ test("context menus: Programmer override opens reference actions on the first ri
   await expect(page.locator("#context-menu-active")).toHaveText("Active Profile: Programmer (Override)");
   await page.locator("#button-client-options-close").click();
   const objects = ["Copy to Clipboard", "@show", "Name and Number", "@verbs", "@props", "@parents", "@kids", "@siblings", "@tree", "Look"];
-  const verbs = ["Copy to Clipboard", "@edit", "@list", "@show", "@args", "help", ...objects];
+  const verbs = ["Copy to Clipboard", "@edit", "@list", "@rename", "@copy", "@show", "@args", "help", ...objects];
   const properties = ["Copy to Clipboard", "@edit", "@show", ...objects];
   for (const [reference, ansi, labels] of [
     ["#123", "#123", objects],
@@ -2074,7 +2074,7 @@ test("context menus: shipped role files expose exact actions and copy only match
   await page.getByRole("menuitem", { name: "Name and Number", exact: true }).click();
   await open(object, 8, programmerObjects);
   await page.getByRole("menuitem", { name: "@kids", exact: true }).click();
-  await open(verb, 7, ["Copy to Clipboard", "@edit", "@list", "@show", "@args", "help", ...programmerObjects]);
+  await open(verb, 7, ["Copy to Clipboard", "@edit", "@list", "@rename", "@copy", "@show", "@args", "help", ...programmerObjects]);
   await page.getByRole("menuitem", { name: "@args", exact: true }).click();
   await open(property, 11, ["Copy to Clipboard", "@edit", "@show", ...programmerObjects]);
   await page.getByRole("group", { name: "Property #123.name", exact: true }).getByRole("menuitem", { name: "@show", exact: true }).click();
@@ -2124,6 +2124,41 @@ async function openShippedReferenceMenu(page, row, offset, labels) {
   }, { timeout: 10000 }).toEqual(labels);
 }
 
+test("context menus: Programmer rename and copy draft in the command input without sending", async ({ page, browserName }) => {
+  const readSent = await startShippedReferenceProfile(page, browserName, "programmer", "Programmer");
+  const input = page.locator("#inputBuffer");
+  const sent = [];
+  for (const reference of ["#123:inspect", "$object:inspect"]) {
+    await socketFeed(page, "Draft target " + reference + "\r\n");
+    const row = page.locator("#lineBuffer [data-output-id]").filter({ hasText: "Draft target " + reference }).last();
+    const items = page.getByRole("group", { name: "Verb " + reference, exact: true });
+    await expect(row).toBeVisible();
+    for (const [label, tail, destination, back] of [
+      ["@rename", "\"\"", "\"new_name\"", 1], ["@copy", "", "#456:new_name", 0]
+    ]) {
+      const action = items.getByRole("menuitem", { name: label, exact: true });
+      await expect.poll(async () => {
+        if (!await action.isVisible()) await rightText(page, row, 14);
+        return action.count();
+      }).toBe(1);
+      await action.click();
+      const command = label + " " + reference + " to " + tail;
+      const caret = command.length - back;
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(command);
+      expect(await input.evaluate((element) => [element.selectionStart, element.selectionEnd])).toEqual([caret, caret]);
+      expect(await readSent()).toEqual(sent);
+      await page.keyboard.insertText(back ? "new_name" : destination);
+      const final = label + " " + reference + " to " + destination;
+      await expect(input).toHaveValue(final);
+      expect(await readSent()).toEqual(sent);
+      await input.press("Enter");
+      sent.push(final);
+      await expect.poll(readSent).toEqual(sent);
+    }
+  }
+});
+
 for (const object of ["#123", "$object"]) {
   const objectLabels = ["@show", "Name and Number", "@verbs", "@props", "@parents", "@kids", "@siblings", "@tree", "Look"];
   const objectCommands = ["@show " + object, ";$string_utils:nn(" + object + ")", "@verbs " + object, "@props " + object, "@parents " + object, "@kids " + object + " -lcd", "@siblings " + object, "@tree " + object, "look " + object];
@@ -2136,7 +2171,8 @@ for (const object of ["#123", "$object"]) {
     test("context menus: real bundle sends explicit Programmer commands for " + reference, async ({ page, browserName }) => {
       const readSent = await startShippedReferenceProfile(page, browserName, "programmer", "Programmer");
       const sent = [];
-      const expected = ["Copy to Clipboard", ...labels, ...(suffix ? ["Copy to Clipboard", ...objectLabels] : [])];
+      const primaryLabels = suffix.startsWith(":") ? [...labels.slice(0, 2), "@rename", "@copy", ...labels.slice(2)] : labels;
+      const expected = ["Copy to Clipboard", ...primaryLabels, ...(suffix ? ["Copy to Clipboard", ...objectLabels] : [])];
       const offset = suffix ? 10 + object.length + 1 : 11;
       const primary = suffix ? page.getByRole("group", { name: (suffix.startsWith(":") ? "Verb " : "Property ") + reference, exact: true }) : page;
       await socketFeed(page, "Reference " + object.slice(0, 2) + "\u001b[32m" + object.slice(2) + suffix + "\u001b[0m\n");

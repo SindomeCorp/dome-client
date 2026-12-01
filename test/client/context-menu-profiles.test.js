@@ -116,6 +116,7 @@ test("separate role files have exact action ordering, delimiters and safe typed 
       const commands = rule.actions.filter((action) => action.type === "game-command");
       assert.deepEqual(commands.map((action) => interpolateCommand(action, rule, match.values)), expected[id][kind]);
       const labels = expected[id][kind].map((command) => command.startsWith(";") ? "Name and Number" : command.startsWith("look ") ? "Look" : command.split(" ")[0]);
+      if (id === "programmer" && kind === "verb") labels.splice(2, 0, "@rename", "@copy");
       assert.deepEqual(rule.actions.map((action) => action.label), ["Copy to Clipboard", ...labels]);
       assert.deepEqual(rule.actions[0], { id: "copy", label: "Copy to Clipboard", type: "client-action", action: "clipboard.copy", input: "target" });
       for (const action of commands) {
