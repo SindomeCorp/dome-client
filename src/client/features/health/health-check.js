@@ -81,10 +81,6 @@ export function setupHealthCheck({
   };
 
   const handleSocketError = (error) => {
-    if (error?.code === "MUD_DESTINATION_BLOCKED") {
-      statusPresenter.showStatus("Multi-MUD connections require a public game address.", { persist: true });
-      return;
-    }
     let msg = "";
     if (error) {
       if (error.msg) {

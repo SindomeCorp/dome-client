@@ -249,13 +249,6 @@ test("handleSocketError diagnoses disconnected sockets and preserves connected e
   assert.equal(loggerError.mock.calls.length, 7);
 });
 
-test("a blocked multi-MUD destination shows a clear message before login", async (t) => {
-  const { dome, health } = await setup(t);
-  dome.gameHealth.state = MOO_STATUS_ENUM.UNCHECKED;
-  health.handleSocketError({ code: "MUD_DESTINATION_BLOCKED" });
-  assert.equal(dome.statusDisplay.textContent, "MULTI-MUD CONNECTIONS REQUIRE A PUBLIC GAME ADDRESS.");
-});
-
 test("showPanel, hidePanel, and togglePanel preserve animation frames", async (t) => {
   const { dome, health, timeoutFns, animate, window } = await setup(t);
 

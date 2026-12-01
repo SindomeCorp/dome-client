@@ -115,6 +115,19 @@ const createSocket = async (t) => {
   return { ioSocket, emitter: currentEmitter };
 };
 
+test("blocked multi-MUD destinations appear in output without a status service", () => {
+  const buffer = window.document.createElement("div");
+  const messages = [];
+  for (const outputWindows of [{ appendLocal: (text) => messages.push(text) }, undefined]) {
+    const socket = new EventEmitter();
+    const client = { buffer, outputWindows };
+    setupSocket({ client, ioClient: () => socket });
+    socket.emit("error", { code: "MUD_DESTINATION_BLOCKED" });
+  }
+  assert.deepEqual(messages, ["Multi-MUD connections require a public game address.\n"]);
+  assert.equal(buffer.textContent, "Multi-MUD connections require a public game address.");
+});
+
 test("connection replacement and transport disconnect reset only session context selection", async (t) => {
   let resets = 0;
   dome.contextMenus = { resetSession() { resets++; } };
