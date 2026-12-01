@@ -78,6 +78,7 @@ export async function connection(socket) {
       host: gameAddress.host,
       port: gameAddress.port,
       useTls: gameAddress.useTls,
+      publicOnly: MULTI_MUD_ENABLED,
       signal: pendingConnection.signal,
       timeoutMs: DEFAULT_SOCKET_CONNECT_TIMEOUT_MS,
       netConnect: net.connect,
@@ -87,7 +88,8 @@ export async function connection(socket) {
     if (pendingConnection.signal.aborted) return;
     logger.error("error while connecting to moo");
     logError(socket, err);
-    socket.emit("error", err.toString());
+    if (err.code === "MUD_DESTINATION_BLOCKED") socket.emit("error", { code: err.code });
+    else socket.emit("error", err.toString());
     return;
   } finally {
     if (!moo) socket.removeListener("disconnect", cancelConnection);

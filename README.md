@@ -141,6 +141,7 @@ examples, saved preferences, logging, and limitations, and
 - Intended for hub/public client deployments where users choose host/port at connect time.
 - Splash switches to generic **Play Now** with a host/port connect form.
 - Client passes selected host/port to the backend per connection.
+- Multi-MUD connections only dial public IP addresses. Private, local and special-use addresses are blocked, including when a hostname resolves to one. This also applies to the configured fallback. Use single-MUD mode for an operator-configured private game and enforce your infrastructure's egress policy separately.
 - `MUD_HOST`/`MUD_PORT` still serve as fallback defaults for empty/invalid user input.
 - Missing or invalid selected ports, including values below `23`, fall back to `MUD_HOST`/`MUD_PORT`.
 - When `MUD_TLS_ENABLED=true`, the splash form shows a per-host **Use TLS** checkbox and direct URLs may include `transport_mode=tls`.
