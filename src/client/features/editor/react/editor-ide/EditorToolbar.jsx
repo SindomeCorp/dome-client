@@ -105,8 +105,11 @@ export function EditorToolbar({
           )}
         </div>
 
-        <div className="hidden md:block flex-1 min-w-0 text-center text-lg text-ink-muted truncate">
-          {editingLabel}
+        <div className="order-last mt-1 w-full min-w-0 text-center text-xs text-ink-muted md:order-none md:mt-0 md:w-auto md:flex-1 md:text-lg">
+          <div className="truncate">{editingLabel}</div>
+          {activeTab?.mcpEdit && (
+            <div role="status" className="mt-0.5 text-xs empty:mt-0">{activeTab.mcpSaveStatus}</div>
+          )}
         </div>
 
         <div className="ml-auto flex items-center gap-1 md:gap-3">
@@ -164,13 +167,6 @@ export function EditorToolbar({
           </button>
         </div>
       </div>
-
-      <div className="mt-1 text-center text-xs text-ink-muted truncate md:hidden">
-        {editingLabel}
-      </div>
-      {activeTab?.mcpEdit && (
-        <div role="status" className="text-xs text-ink-muted">{activeTab.mcpSaveStatus}</div>
-      )}
     </div>
   );
 }

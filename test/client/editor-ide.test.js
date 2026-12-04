@@ -698,8 +698,11 @@ test("Simple Edit only sends on explicit Save and leaves the draft unconfirmed",
   await click(window, getButtonByText(window, "Save"));
   const [event, id, body, acknowledge] = send.mock.calls[0].arguments;
   assert.deepEqual([event, id, body], ["mcp-save", "fixture", "return );"]);
+  const status = window.document.querySelector("[role=status]");
+  assert.equal(status.textContent, "Sending to game…");
+  assert.equal(status.previousElementSibling.textContent, "Normal Editing | Fixture verb");
   await act(async () => acknowledge(null, "sent"));
-  assert.equal(window.document.querySelector("[role=status]").textContent, "Sent to game. Check game output for the result.");
+  assert.equal(status.textContent, "Sent to game. Check game output for the result.");
   assert.match(window.document.body.textContent, /Unsaved/);
   assert.equal(emit.mock.callCount(), 0);
   assert.doesNotMatch(window.document.body.textContent, /VMS Save Note/);

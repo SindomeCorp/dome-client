@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - Reopening a verb after reconnecting refreshes the IDE tab's save reference and preserves unsaved changes.
+- Center IDE verb save feedback beneath the editing label.
 
 ## 2026-12-01
 
