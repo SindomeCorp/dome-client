@@ -53,11 +53,11 @@ export function ideReducer(state, action) {
     return {
       ...state,
       documents: state.documents.map((document) => {
-        if (document.id !== action.id) return document;
+        if (document.id !== action.id || document.mcpEdit?.id !== action.editId) return document;
         if (action.confirmed) {
           return {
             ...document, savedContent: action.content, dirty: document.content !== action.content,
-            mcpSaveStatus: action.message
+            mcpSaveStatus: action.message, mcpSourceChanged: false
           };
         }
         return document.content === action.content ? { ...document, mcpSaveStatus: action.message } : document;
@@ -123,7 +123,22 @@ export function ideReducer(state, action) {
 function openEditableTab(state, action) {
   const existing = state.documents.find((document) => document.name === action.tab.name);
   if (existing) {
-    return { ...state, active: existing.id };
+    const { mcpEdit, savedContent } = action.tab;
+    if (!mcpEdit?.target || !existing.mcpEdit?.target) {
+      return { ...state, active: existing.id };
+    }
+    // Keep the Ace buffer and its undo history. The game offered a new save handle.
+    const dirty = existing.content !== savedContent;
+    const mcpSourceChanged = dirty && (existing.mcpSourceChanged || existing.savedContent !== savedContent);
+    const refreshed = {
+      ...existing, mcpEdit, savedContent, dirty, mcpSourceChanged,
+      mcpSaveStatus: mcpSourceChanged ? "The game's copy changed. Review your draft before saving." : ""
+    };
+    return {
+      ...state,
+      active: existing.id,
+      documents: state.documents.map((document) => document.id === existing.id ? refreshed : document)
+    };
   }
   return {
     ...state,

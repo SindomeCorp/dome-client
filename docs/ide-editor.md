@@ -98,8 +98,10 @@ identifier on the companion package, followed by the standard Simple Edit
 document. The companion returns a result for that request. A successful
 compile marks the submitted revision saved, including when the game reports
 an export warning. Later typing stays unsaved. If the save is rejected or
-the connection drops, the draft stays open. Reopen from the game to check an
-uncertain result before retrying.
+the connection drops, the draft stays open. After reconnecting, run `@edit`
+for the same verb again. The IDE refreshes the existing tab's save reference
+and keeps its text and undo history. If the game's copy changed, the IDE
+asks you to confirm before saving the draft over it.
 
 ## Supported Edit Commands
 

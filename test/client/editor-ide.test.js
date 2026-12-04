@@ -747,6 +747,55 @@ test("the verb pilot reuses the VMS shortcut and only marks the submitted revisi
   assert.equal(emit.mock.callCount(), 0);
 });
 
+test("reopening an MCP verb refreshes its save reference and keeps the existing draft", async (t) => {
+  const { window } = await renderEditorIde(t);
+  window.opener = window;
+  const sendFirst = t.mock.fn();
+  const sendSecond = t.mock.fn();
+  globalThis.__editorIdeSocket = { connected: true, timeout: () => ({ emit: sendFirst }) };
+  const openVerb = (id, buffer) => openTab(window, {
+    name: "mcp:game:verb",
+    editorName: "Reconnect fixture",
+    buffer,
+    mcpEdit: { id, type: "moo-code", target: "#12:probe this none this" }
+  });
+  await openVerb("old-connection", "return 41;");
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await click(window, getButtonByText(window, "Save"));
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Verify the reconnect draft." } });
+  });
+  await click(window, getButtonByText(window, "Submit"));
+  const [event, oldReference, draft, note, acknowledgeOld] = sendFirst.mock.calls[0].arguments;
+  assert.deepEqual([event, oldReference, draft, note], ["mcp-save", "old-connection", "return 42;", "Verify the reconnect draft."]);
+
+  globalThis.__editorIdeSocket = { connected: true, timeout: () => ({ emit: sendSecond }) };
+  await openVerb("new-connection", "return 41;");
+  assert.deepEqual(getTabs(window), ["Object Browser", "Reconnect fixture"]);
+  assert.deepEqual(globalThis.__editorIdeAceEditors, [editor]);
+  assert.equal(editor.getValue(), "return 42;");
+  await act(async () => acknowledgeOld(null, "saved"));
+  assert.match(window.document.body.textContent, /Unsaved/);
+
+  await click(window, getButtonByText(window, "Save"));
+  const [, newReference, newDraft, newNote, acknowledgeNew] = sendSecond.mock.calls[0].arguments;
+  assert.deepEqual([newReference, newDraft, newNote], ["new-connection", "return 42;", note]);
+  await act(async () => acknowledgeNew(null, "saved"));
+  assert.match(window.document.body.textContent, /Saved/);
+
+  await act(async () => editor.setTestValue("return 43;"));
+  await openVerb("changed-source", "return 44;");
+  assert.equal(editor.getValue(), "return 43;");
+  assert.match(window.document.querySelector("[role=status]").textContent, /game's copy changed/);
+  const confirm = t.mock.method(window, "confirm", () => false);
+  await click(window, getButtonByText(window, "Save"));
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(sendSecond.mock.callCount(), 1);
+});
+
 test("EditorIDE toolbar switches between horizontal and vertical tabs", async (t) => {
   const { window } = await renderEditorIde(t);
   const horizontal = window.document.querySelector("button[aria-label='Horizontal tabs (top)']");

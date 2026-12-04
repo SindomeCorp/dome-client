@@ -75,16 +75,19 @@ export function useIdeSaveFlow({
 
   const runSave = (tab, vmsNoteLine = null) => {
     if (tab?.mcpEdit) {
-      if (sendingMcp.current.has(tab.id)) return false;
+      const editId = tab.mcpEdit.id;
+      if (sendingMcp.current.has(editId)) return false;
       const content = getEditorValue(tab.id);
       if (typeof content !== "string") return false;
+      if (tab.mcpSourceChanged && content !== tab.savedContent &&
+          !window.confirm("The game's copy changed. Save this draft over the newer version?")) return false;
       const report = (message, confirmed = false) => dispatchIde({
-        type: "reportMcpSave", id: tab.id, content, message, confirmed
+        type: "reportMcpSave", id: tab.id, editId, content, message, confirmed
       });
-      sendingMcp.current.add(tab.id);
+      sendingMcp.current.add(editId);
       report("Sending to game…");
-      saveMcpEdit(tab.mcpEdit.id, content, vmsNoteLine, result => {
-        sendingMcp.current.delete(tab.id);
+      saveMcpEdit(editId, content, vmsNoteLine, result => {
+        sendingMcp.current.delete(editId);
         report(MCP_SAVE_STATUS[result] ?? MCP_SAVE_STATUS.unconfirmed, result === "saved" || result === "saved-warning");
       });
       return true;

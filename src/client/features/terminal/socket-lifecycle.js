@@ -132,7 +132,8 @@ export function setupSocket({
     socketQuery.transport_mode = "tls";
   }
 
-  const ioSocket = ioClient("https:" == doc.location.protocol ? socketUrlSSLValue : socketUrlValue, {
+  const endpoint = "https:" == doc.location.protocol ? socketUrlSSLValue : socketUrlValue;
+  const ioSocket = ioClient(endpoint, {
     "sync disconnect on unload": true, // send 'disconnect' event when the page is left
     query: socketQuery
   });
@@ -160,8 +161,11 @@ export function setupSocket({
     const open = () => {
       if (client.socket !== ioSocket || !sessionActive || generation !== sessionGeneration) return;
       try {
+        const tabKey = target
+          ? JSON.stringify([endpoint, queryHost.toLowerCase(), queryPort, socketQuery.transport_mode, target.toLowerCase()])
+          : id;
         client.openIDE?.({
-          name: `mcp:${id}`,
+          name: `mcp:${tabKey}`,
           editorName: name,
           buffer: content,
           mcpEdit: { id, type, target }

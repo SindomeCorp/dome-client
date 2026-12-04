@@ -115,6 +115,31 @@ const createSocket = async (t) => {
   return { ioSocket, emitter: currentEmitter };
 };
 
+test("MCP verb tab identity survives a new socket and includes the game and verb signature", (t) => {
+  const client = createClientState();
+  client.disconnectView = dome.disconnectView;
+  const open = t.mock.fn();
+  client.openIDE = open;
+  const originalLocation = window.location.href;
+  t.after(() => window.history.replaceState(null, "", originalLocation));
+  const openEdit = (host, id, target) => {
+    window.history.replaceState(null, "", "?gh=" + host);
+    const socket = new EventEmitter();
+    socket.disconnect = () => {};
+    setupSocket({ client, ioClient: () => socket, sleepFn: async () => {} });
+    socket.emit("connected");
+    socket.emit("mcp-editor", { id, name: "Probe", type: "moo-code", content: "return 41;", target });
+    return open.mock.calls.at(-1).arguments[0];
+  };
+  const original = openEdit("same-game.example", "first", "#12:probe this none this");
+  const refreshed = openEdit("same-game.example", "second", "#12:probe this none this");
+  assert.equal(refreshed.name, original.name);
+  assert.equal(refreshed.mcpEdit.id, "second");
+  assert.notEqual(openEdit("same-game.example", "third", "#12:probe any none none").name, original.name);
+  assert.notEqual(openEdit("other-game.example", "fourth", "#12:probe this none this").name, original.name);
+  assert.notEqual(openEdit("same-game.example", "text-one").name, openEdit("same-game.example", "text-two").name);
+});
+
 test("blocked multi-MUD destinations appear in output without a status service", () => {
   const buffer = window.document.createElement("div");
   const messages = [];
