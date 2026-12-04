@@ -152,7 +152,7 @@ position when nowrap display is enabled. History limits remove a complete
 chronological prefix through
 the end of a block when the limit cuts into it, including any command echo
 between its lines. Further lines of an unfinished, removed block are discarded
-until its end marker. See [SDWC protocol markers](SDWC-OOB.md).
+until its end marker. See [Dome Client MCP packages](SDWC-OOB.md).
 
 When custom filters are allowed:
 

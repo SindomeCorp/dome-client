@@ -8,6 +8,9 @@ import { getSaveMessages } from "../../src/client/features/editor/react/editor-i
 
 const PACKAGE = "dns-org-mud-moo-simpleedit";
 const COMPANION = "dns-org-sindome-verbedit";
+const CONTEXT_PROFILE = "dns-org-dome-client-context-profile";
+const NOWRAP = "dns-org-dome-client-nowrap";
+const BROWSER = "dns-org-dome-client-verb-prop-browser";
 const logger = { debug() {}, warn() {}, error: (...args) => assert.fail(args.join(" ")) };
 
 function createSession(shortenUrls) {
@@ -38,7 +41,8 @@ function createSession(shortenUrls) {
       data: Buffer.from(data), moo: upstream, socket, logger,
       shortenEnabled: Boolean(shortenUrls), shortenUrls, getUserIdentity: () => "fixture"
     }),
-    sendEdit: (id, text, note = null) => new Promise(resolve => socket.emit("mcp-save", id, text, note, resolve))
+    sendEdit: (id, text, note = null) => new Promise(resolve => socket.emit("mcp-save", id, text, note, resolve)),
+    renewEdit: (id, ticket) => new Promise(resolve => socket.emit("mcp-renew", id, ticket, resolve))
   };
 }
 
@@ -77,18 +81,75 @@ async function negotiate(session, { end = true, companion = false } = {}) {
   await session.receive("#$");
   await session.receive("#mcp version: 2.1 to: 2.1\r");
   await session.receive("\n");
-  const [reply, negotiation, editing, verbEditing, close] = session.writes[0].split("\r\n");
+  const [reply, negotiation, editing, verbEditing, contextProfile, nowrap, browser, close] = session.writes[0].split("\r\n");
   const key = /^#\$#mcp authentication-key: ([a-f0-9]{32}) version: 2\.1 to: 2\.1$/.exec(reply)?.[1];
   assert.ok(key);
   assert.equal(negotiation, `#$#mcp-negotiate-can ${key} package: mcp-negotiate min-version: 1.0 max-version: 2.0`);
   assert.equal(editing, `#$#mcp-negotiate-can ${key} package: ${PACKAGE} min-version: 1.0 max-version: 1.0`);
   assert.equal(verbEditing, `#$#mcp-negotiate-can ${key} package: ${COMPANION} min-version: 1.0 max-version: 1.0`);
+  assert.equal(contextProfile, `#$#mcp-negotiate-can ${key} package: ${CONTEXT_PROFILE} min-version: 1.0 max-version: 1.0`);
+  assert.equal(nowrap, `#$#mcp-negotiate-can ${key} package: ${NOWRAP} min-version: 1.0 max-version: 1.0`);
+  assert.equal(browser, `#$#mcp-negotiate-can ${key} package: ${BROWSER} min-version: 1.0 max-version: 1.0`);
   assert.equal(close, `#$#mcp-negotiate-end ${key}`);
   await session.receive(`#$#mcp-negotiate-can ${key} package: ${PACKAGE} min-version: 1.0 max-version: 1.0\r\n` +
     (companion ? `#$#mcp-negotiate-can ${key} package: ${COMPANION} min-version: 1.0 max-version: 1.0\r\n` : "") +
     (end ? `#$#mcp-negotiate-end ${key}\r\n` : ""));
   return key;
 }
+
+test("negotiates output controls independently and preserves their terminal order", async () => {
+  const session = createSession(async value => value.replace("before", "shortened"));
+  const key = await negotiate(session, { end: false });
+  await session.receive(`#$#mcp-negotiate-can ${key} package: ${NOWRAP} min-version: 1.0 max-version: 1.0\r\n`);
+  await session.receive(`#$#${NOWRAP}-start ${key}\r\n`);
+  assert.deepEqual(session.events, []);
+  await session.receive(`#$#mcp-negotiate-end ${key}\r\n`);
+  await session.receive(`#$#${CONTEXT_PROFILE}-select ${key} id: gm\r\n#$#${NOWRAP}-start wrong-key\r\n`);
+  assert.deepEqual(session.events, []);
+  await session.receive(`before\r\n#$#${NOWRAP}-start ${key}\r\nwide\r\n#$#${NOWRAP}-end ${key}\r\nafter\r\n`);
+  const parser = createSocketOutputProtocolParser();
+  const events = session.events.flatMap(([, data]) => parser.parse(data));
+  assert.deepEqual(events.map(event => event.type), ["text", "sdwc-nowrap-start", "text", "sdwc-nowrap-end", "text"]);
+  assert.match(events[0].text, /shortened/);
+  assert.match(events[2].text, /wide/);
+  assert.match(events[4].text, /after/);
+});
+
+test("accepts well-formed context controls on a connection without edit packages", async () => {
+  const session = createSession();
+  await session.receive("#$#mcp version: 2.1 to: 2.1\r\n");
+  const key = /authentication-key: (\w+)/.exec(session.writes[0])[1];
+  await session.receive(`#$#mcp-negotiate-can ${key} package: ${CONTEXT_PROFILE} min-version: 1.0 max-version: 1.0\r\n#$#mcp-negotiate-end ${key}\r\n`);
+  await session.receive(`#$#${CONTEXT_PROFILE}-select ${key} id: "bad profile"\r\n#$#${CONTEXT_PROFILE}-reset ${key} extra: ignored\r\n`);
+  assert.deepEqual(session.events, []);
+  await session.receive(`#$#${CONTEXT_PROFILE}-select ${key} id: gm\r\n#$#${CONTEXT_PROFILE}-reset ${key}\r\n`);
+  const parser = createSocketOutputProtocolParser();
+  assert.deepEqual(session.events.flatMap(([, data]) => parser.parse(data)), [
+    { type: "context-profile", id: "gm" }, { type: "context-reset" }
+  ]);
+});
+
+test("converts all browser requests and reassembles correlated multiline replies", async () => {
+  const session = createSession();
+  const key = await negotiate(session, { end: false });
+  await session.receive(`#$#mcp-negotiate-can ${key} package: ${BROWSER} min-version: 1.0 max-version: 1.0\r\n#$#mcp-negotiate-end ${key}\r\n`);
+  for (const kind of ["VERBS", "PROPS", "VERB-OVERLAY", "PROP-OVERLAY"]) {
+    const overlay = kind.endsWith("-OVERLAY");
+    session.input(`#$# SDWC%%${kind}%%#12${overlay ? "%%test" : ""}`);
+    const packet = session.writes.at(-1);
+    const request = / request: (\w+)/.exec(packet)?.[1];
+    assert.ok(request);
+    assert.equal(packet, `#$#${BROWSER}-${kind.toLowerCase()} ${key} request: ${request} object: "#12"${overlay ? " member: \"test\"" : ""}\r\n`);
+    const reply = one => `#$#${BROWSER}-reply ${key} request: ${one} json*: "" _data-tag: tag\r\n`;
+    const parts = `#$#* tag json: {"value":"${"x".repeat(2048)}\r\n#$#* tag json: tail"}\r\n#$#: tag\r\n`;
+    const previous = session.events.length;
+    await session.receive(reply("unrelated") + parts);
+    assert.equal(session.events.length, previous);
+    await session.receive(reply(request) + parts);
+    assert.match(session.events.at(-1)[1], new RegExp(`%%${kind}%%`));
+    assert.ok(session.events.at(-1)[1].endsWith("tail\"}\r\n"));
+  }
+});
 
 test("waits for a correlated pilot result and leaves Simple Edit's schema unchanged", async () => {
   const session = createSession();
@@ -110,6 +171,46 @@ test("waits for a correlated pilot result and leaves Simple Edit's schema unchan
   await session.receive(`#$#${COMPANION}-result ${key} reference: ${reference} request: ${request} status: saved-warning\r\n`);
   await saved;
   assert.equal(result, "saved-warning");
+});
+
+test("a missing edit reference sends no draft and accepts only a correlated renewal", async () => {
+  const oldSession = createSession();
+  const oldKey = await negotiate(oldSession, { companion: true });
+  await oldSession.receive(`#$#${COMPANION}-edit ${oldKey} reference: old target: "#12:probe" vms: required ticket: signed-fixture\r\n`);
+  await oldSession.receive(header(oldKey, "Before", "moo-code", "old") + content("Before", ["return 41;"]));
+  const [, edit] = oldSession.events[0];
+  assert.equal(edit.ticket, "signed-fixture");
+
+  const session = createSession();
+  const key = await negotiate(session, { companion: true });
+  const draft = "return 42;";
+  assert.equal(await session.sendEdit(edit.id, draft, "Renew the draft."), "unavailable");
+  assert.equal(session.writes.length, 1);
+  const rejected = session.renewEdit(edit.id, edit.ticket);
+  let request = / request: ([a-f0-9]{32})/.exec(session.writes.at(-1))[1];
+  assert.doesNotMatch(session.writes.at(-1), /return 42/);
+  await session.receive(`#$#${COMPANION}-renewed-reply ${key} request: ${request} status: changed reference: ""\r\n`);
+  assert.equal(await rejected, "changed");
+  assert.equal(await session.sendEdit(edit.id, draft, "Renew the draft."), "unavailable");
+
+  const renewed = session.renewEdit(edit.id, edit.ticket);
+  request = / request: ([a-f0-9]{32})/.exec(session.writes.at(-1))[1];
+  await session.receive(`#$#${COMPANION}-renewed-reply ${key} request: unrelated status: renewed reference: wrong\r\n`);
+  assert.equal(await session.sendEdit(edit.id, draft, "Renew the draft."), "unavailable");
+  await session.receive(`#$#${COMPANION}-renewed-reply ${key} request: ${request} status: renewed reference: fresh\r\n`);
+  assert.equal(await renewed, "renewed");
+  const save = session.sendEdit(edit.id, draft, "Renew the draft.");
+  const packet = session.writes.at(-1);
+  assert.match(packet, /reference: "fresh"/);
+  assert.match(packet, /content: return 42;/);
+  request = / request: ([a-f0-9]{32})/.exec(packet)[1];
+  await session.receive(`#$#${COMPANION}-result ${key} reference: fresh request: ${request} status: saved\r\n`);
+  assert.equal(await save, "saved");
+
+  const standard = createSession();
+  await negotiate(standard);
+  assert.equal(await standard.renewEdit(edit.id, edit.ticket), "unavailable");
+  assert.equal(standard.writes.length, 1);
 });
 
 function header(key, tag, type = "moo-code", reference = "\"opaque: *\\\"a\\\\b\"") {
@@ -219,7 +320,7 @@ test("drops oversize or ambiguous edits instead of opening truncated content", a
   assert.equal(session.writes.length, 1);
 });
 
-test("keeps the Sindome-style @edit, SDWC and VMS fixture on the legacy command path", async () => {
+test("preserves legacy @edit and VMS while dropping unnegotiated SDWC", async () => {
   const session = createSession(text => text.replaceAll("https://", "shortened://"));
   await negotiate(session);
   const parser = createSocketOutputProtocolParser();
@@ -230,11 +331,11 @@ test("keeps the Sindome-style @edit, SDWC and VMS fixture on the legacy command 
   const events = session.events.flatMap(([, value]) => parser.parse(value));
   const editor = events.find(event => event.type === "editor-content").editor;
   assert.equal(editor.buffer, "return \"https://example.invalid/source\";\n#$# dome-client-user");
-  assert.deepEqual(events.at(-1), { type: "sdwc-verbs", payload: { object: "#12" } });
+  assert.equal(events.some(event => event.type === "sdwc-verbs"), false);
 
   for (const message of getSaveMessages(editor, "return 5;", "VMS fixture note")) session.input(message);
   assert.deepEqual(session.writes.slice(1), [
-    "#$# SDWC%%VERBS%%#12\r\n", "@edit #12:look\r\n",
+    "@edit #12:look\r\n",
     "@program #12:look\r\n", "return 5;\n.\r\n", "VMS fixture note\r\n"
   ]);
 });

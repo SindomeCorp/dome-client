@@ -57,7 +57,8 @@ export function ideReducer(state, action) {
         if (action.confirmed) {
           return {
             ...document, savedContent: action.content, dirty: document.content !== action.content,
-            mcpSaveStatus: action.message, mcpSourceChanged: false
+            mcpSaveStatus: action.message, mcpSourceChanged: false,
+            ...(action.ticket ? { mcpEdit: { ...document.mcpEdit, ticket: action.ticket } } : {})
           };
         }
         return document.content === action.content ? { ...document, mcpSaveStatus: action.message } : document;

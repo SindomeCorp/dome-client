@@ -28,8 +28,10 @@ export function getMudDataFlow({ moo, socket }) {
             return;
           }
           if (kind === "mcp") {
-            const editor = mcp.receive(value, overflow);
-            if (editor) batch.push({ kind: "editor", value: editor });
+            const message = mcp.receive(value, overflow);
+            // Feed validated output controls through the same ordered stream as terminal text.
+            if (message?.control) batch.push({ kind: "data", value: message.control });
+            else if (message) batch.push({ kind: "editor", value: message });
             return;
           }
           const outputKind = shortening && kind === "display" ? "shortenable" : "data";

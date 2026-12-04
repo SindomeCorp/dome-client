@@ -15,6 +15,7 @@ export function setupIdeLauncher({
   let pendingUploadSocket = null;
   let readyWindow = null;
   let pendingMcpEditors = [];
+  win.getDomeIdeSocket = getSocket;
 
   const postMcpEditor = (editor) => ideWindow.postMessage({ type: "ide-open-tab", editor }, win.location.origin);
 
@@ -75,8 +76,13 @@ export function setupIdeLauncher({
           pendingInitialEditor = null;
           pendingUploadSocket = null;
           if (editor?.mcpEdit) {
-            if (readyWindow === ideWindow) postMcpEditor(editor);
-            else pendingMcpEditors.push(editor);
+            if (readyWindow === ideWindow) {
+              postMcpEditor(editor);
+            } else {
+              // A refreshed game page may rediscover an IDE that is already loaded.
+              pendingMcpEditors.push(editor);
+              ideWindow.postMessage({ type: "ide-check-ready" }, win.location.origin);
+            }
           } else {
             ideWindow.postMessage({ type: "ide-open-tab", editor }, "*");
           }

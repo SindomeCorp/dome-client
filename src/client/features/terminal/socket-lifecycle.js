@@ -162,7 +162,7 @@ export function setupSocket({
   ioSocket.on("mcp-status", (status) => {
     if (client.socket === ioSocket && sessionActive) renderMcpStatus(doc, status);
   });
-  ioSocket.on("mcp-editor", ({ id, name, type, content, target }) => {
+  ioSocket.on("mcp-editor", ({ id, name, type, content, target, ticket }) => {
     const generation = sessionGeneration;
     const open = () => {
       if (client.socket !== ioSocket || !sessionActive || generation !== sessionGeneration) return;
@@ -174,7 +174,7 @@ export function setupSocket({
           name: `mcp:${tabKey}`,
           editorName: name,
           buffer: content,
-          mcpEdit: { id, type, target }
+          mcpEdit: { id, type, target, ...(ticket ? { ticket } : {}) }
         });
       } catch (error) {
         log.warn("Could not open the Simple Edit tab", error);

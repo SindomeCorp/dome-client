@@ -101,7 +101,10 @@ an export warning. Later typing stays unsaved. If the save is rejected or
 the connection drops, the draft stays open. After reconnecting, run `@edit`
 for the same verb again. The IDE refreshes the existing tab's save reference
 and keeps its text and undo history. If the game's copy changed, the IDE
-asks you to confirm before saving the draft over it.
+asks you to confirm before saving the draft over it. When Sindome supplies
+a renewal ticket, Save can also recover a definite expired reference after you
+log back in. Dome sends at most one renewal request and retries the save only
+after the game approves it. An unconfirmed save stays unconfirmed.
 
 ## Supported Edit Commands
 

@@ -9,7 +9,9 @@ const MCP_SAVE_STATUS = {
   "saved-warning": "Saved. Check game output for a warning.",
   rejected: "The game rejected the save. Check game output.",
   unavailable: "Edit session unavailable. Reopen from the game to send changes.",
+  expired: "Edit reference expired. Reopen from the game to send changes.",
   invalid: "Text exceeds the Simple Edit limits or contains unsupported characters.",
+  changed: "The game's copy changed. Reopen the verb to review it before saving.",
   unconfirmed: "Could not confirm sending. Check game output before retrying."
 };
 
@@ -81,15 +83,15 @@ export function useIdeSaveFlow({
       if (typeof content !== "string") return false;
       if (tab.mcpSourceChanged && content !== tab.savedContent &&
           !window.confirm("The game's copy changed. Save this draft over the newer version?")) return false;
-      const report = (message, confirmed = false) => dispatchIde({
-        type: "reportMcpSave", id: tab.id, editId, content, message, confirmed
+      const report = (message, confirmed = false, ticket) => dispatchIde({
+        type: "reportMcpSave", id: tab.id, editId, content, message, confirmed, ticket
       });
       sendingMcp.current.add(editId);
       report("Sending to game…");
-      saveMcpEdit(editId, content, vmsNoteLine, result => {
+      saveMcpEdit(editId, content, vmsNoteLine, (result, ticket) => {
         sendingMcp.current.delete(editId);
-        report(MCP_SAVE_STATUS[result] ?? MCP_SAVE_STATUS.unconfirmed, result === "saved" || result === "saved-warning");
-      });
+        report(MCP_SAVE_STATUS[result] ?? MCP_SAVE_STATUS.unconfirmed, result === "saved" || result === "saved-warning", ticket);
+      }, tab.mcpEdit.ticket);
       return true;
     }
     return saveTab({

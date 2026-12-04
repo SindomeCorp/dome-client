@@ -799,6 +799,44 @@ test("reopening an MCP verb refreshes its save reference and keeps the existing 
   assert.equal(sendSecond.mock.callCount(), 1);
 });
 
+test("the IDE renews an expired save once and leaves an uncertain save alone", async (t) => {
+  const { window } = await renderEditorIde(t);
+  const first = t.mock.fn();
+  const next = t.mock.fn();
+  const originalSocket = { connected: true, timeout: () => ({ emit: first }) };
+  const currentSocket = { connected: true, timeout: () => ({ emit: next }) };
+  globalThis.__editorIdeSocket = originalSocket;
+  window.opener = { getDomeIdeSocket: () => currentSocket };
+  await openTab(window, {
+    editorName: "Renewal fixture",
+    buffer: "return 41;",
+    mcpEdit: { id: "fixture", type: "moo-code", target: "#12:probe this none this", ticket: "signed-ticket" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await click(window, getButtonByText(window, "Save"));
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Use a fresh reference." } });
+  });
+  await click(window, getButtonByText(window, "Submit"));
+  assert.equal(first.mock.calls[0].arguments[0], "mcp-save");
+  assert.equal(next.mock.callCount(), 0);
+  await act(async () => first.mock.calls[0].arguments.at(-1)(new Error("timed out")));
+  assert.equal(next.mock.callCount(), 0);
+
+  await click(window, getButtonByText(window, "Save"));
+  await act(async () => first.mock.calls[1].arguments.at(-1)(null, "expired"));
+  assert.deepEqual(next.mock.calls[0].arguments.slice(0, -1), ["mcp-renew", "fixture", "signed-ticket"]);
+  await act(async () => next.mock.calls[0].arguments.at(-1)(null, "renewed"));
+  assert.deepEqual(next.mock.calls[1].arguments.slice(0, -1), ["mcp-save", "fixture", "return 42;", "Use a fresh reference."]);
+  await act(async () => next.mock.calls[1].arguments.at(-1)(null, "unavailable"));
+  assert.equal(next.mock.callCount(), 2);
+  assert.equal(editor.getValue(), "return 42;");
+  assert.match(window.document.body.textContent, /Unsaved/);
+});
+
 test("EditorIDE toolbar switches between horizontal and vertical tabs", async (t) => {
   const { window } = await renderEditorIde(t);
   const horizontal = window.document.querySelector("button[aria-label='Horizontal tabs (top)']");

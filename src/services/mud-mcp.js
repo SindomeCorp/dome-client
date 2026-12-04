@@ -2,8 +2,13 @@ import { randomBytes } from "node:crypto";
 
 const SIMPLE_EDIT = "dns-org-mud-moo-simpleedit";
 const VERB_EDIT = "dns-org-sindome-verbedit";
+const CONTEXT_PROFILE = "dns-org-dome-client-context-profile";
+const NOWRAP = "dns-org-dome-client-nowrap";
+const BROWSER = "dns-org-dome-client-verb-prop-browser";
+const BROWSER_REQUEST = /^#\$# SDWC%%(VERBS|PROPS|VERB-OVERLAY|PROP-OVERLAY)%%([^%\r\n]+)(?:%%([^\r\n]+))?$/;
+const PROFILE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const VERB_TARGET = /^#\d+:[A-Za-z0-9_@*.-]+(?: [A-Za-z0-9_/.-]+){0,3}$/;
-const SAVE_RESULTS = new Set(["saved", "saved-warning", "rejected"]);
+const SAVE_RESULTS = new Set(["saved", "saved-warning", "rejected", "expired"]);
 const TYPES = new Set(["string", "string-list", "moo-code"]);
 export const MAX_MCP_LINE_BYTES = 16 * 1024;
 const MAX_DOCUMENT_BYTES = 256 * 1024;
@@ -15,7 +20,10 @@ const MCP_VERSION = "2.1";
 const PACKAGE_VERSIONS = new Map([
   ["mcp-negotiate", ["1.0", "2.0"]],
   [SIMPLE_EDIT, ["1.0", "1.0"]],
-  [VERB_EDIT, ["1.0", "1.0"]]
+  [VERB_EDIT, ["1.0", "1.0"]],
+  [CONTEXT_PROFILE, ["1.0", "1.0"]],
+  [NOWRAP, ["1.0", "1.0"]],
+  [BROWSER, ["1.0", "1.0"]]
 ]);
 const IDENT = "[a-zA-Z_][a-zA-Z_0-9-]*";
 const TOKEN = "[!-~]+";
@@ -103,8 +111,10 @@ export function createMudMcp({ write }) {
   let status = null;
   const pending = new Map();
   const edits = new Map();
+  const browserRequests = new Map();
   const verbTargets = new Map();
   const saves = new Map();
+  const renewals = new Map();
 
   function detectMcp(args) {
     if (key) return;
@@ -178,7 +188,7 @@ export function createMudMcp({ write }) {
     edit.count++;
     if (overflow || INVALID_TEXT.test(value) || edit.bytes > MAX_DOCUMENT_BYTES || edit.count > MAX_DOCUMENT_LINES) {
       pending.delete(tag);
-    } else if (fieldName === "content") {
+    } else if (fieldName === (edit.browser ? "json" : "content")) {
       if (edit.type === "string" && edit.lines.length) pending.delete(tag);
       else edit.lines.push(value);
     }
@@ -189,45 +199,119 @@ export function createMudMcp({ write }) {
     const edit = pending.get(tag);
     if (!edit) return;
     pending.delete(tag);
+    if (edit.browser) {
+      try {
+        const payload = JSON.stringify(JSON.parse(edit.lines.join("")));
+        return { control: `#$# SDWC%%${edit.browser}%%${payload}\r\n` };
+      } catch {
+        return;
+      }
+    }
     if (edit.type === "string" && edit.lines.length !== 1) return;
     const id = nonce();
-    const target = verbTargets.get(edit.reference);
+    const { target, ticket } = verbTargets.get(edit.reference) ?? {};
     verbTargets.delete(edit.reference);
     if (negotiatedVerbEdit && (edit.type !== "moo-code" || !target)) return;
     if (edits.size >= MAX_EDITS) edits.delete(edits.keys().next().value);
     edits.set(id, { reference: edit.reference, type: edit.type, target, empty: edit.lines.length === 0 });
-    return { id, type: edit.type, ...(target ? { target } : {}), name: edit.name, content: edit.lines.join("\n") };
+    return { id, type: edit.type, ...(target ? { target } : {}), ...(ticket ? { ticket } : {}),
+      name: edit.name, content: edit.lines.join("\n") };
   }
 
   function receiveCompanion({ name, args, multiline }) {
+    if (multiline.size) return;
     const reference = args.get("reference");
-    if (multiline.size || !reference || !validMetadata(reference)) return;
+    const request = args.get("request");
+    if (name === VERB_EDIT + "-renewed-reply") {
+      const renewal = renewals.get(request);
+      const status = args.get("status");
+      if (renewal && (status === "changed" || status === "unavailable" ||
+          (status === "renewed" && reference && validMetadata(reference)))) {
+        renewal(status, reference);
+      }
+      return;
+    }
+    if (!reference || !validMetadata(reference)) return;
+    const rawTicket = args.get("ticket");
+    const ticket = validMetadata(rawTicket) && rawTicket ? rawTicket : undefined;
     if (name === VERB_EDIT + "-edit") {
       const target = args.get("target");
       if (!validMetadata(target) || !VERB_TARGET.test(target) || args.get("vms") !== "required") return;
       if (verbTargets.size >= MAX_EDITS) verbTargets.delete(verbTargets.keys().next().value);
-      verbTargets.set(reference, target);
+      verbTargets.set(reference, { target, ticket });
     } else if (name === VERB_EDIT + "-result") {
       const attempt = saves.get(reference);
       const status = args.get("status");
-      if (attempt && attempt.request === args.get("request") && SAVE_RESULTS.has(status)) attempt.complete(status);
+      if (attempt && attempt.request === request && SAVE_RESULTS.has(status)) attempt.complete(status, ticket);
     }
   }
 
   function prepareSave(edit, note, acknowledge) {
     const request = nonce();
     const { reference } = edit;
-    const complete = status => {
+    const complete = (status, ticket) => {
       if (saves.get(reference)?.request !== request) return;
       saves.delete(reference);
       clearTimeout(timeout);
-      acknowledge(status);
+      acknowledge(status, ticket);
     };
     const timeout = setTimeout(() => complete("unconfirmed"), 18_000);
     timeout.unref();
     saves.set(reference, { request, complete });
     const header = `#$#${VERB_EDIT}-prepare ${key} reference: ${quote(reference)} request: ${request} note: ${quote(note)}`;
     return { header, complete };
+  }
+
+  function renew(ticket, acknowledge) {
+    if (!key || !negotiatedEdit || !negotiatedVerbEdit || !validMetadata(ticket) || !ticket || renewals.size >= MAX_PENDING) {
+      return acknowledge("unavailable");
+    }
+    const request = nonce();
+    const complete = (result, reference) => {
+      if (!renewals.delete(request)) return;
+      clearTimeout(timeout);
+      acknowledge(result, reference);
+    };
+    const timeout = setTimeout(() => complete("unavailable"), 5000);
+    timeout.unref();
+    renewals.set(request, complete);
+    try {
+      write(`#$#${VERB_EDIT}-renew ${key} request: ${request} ticket: ${quote(ticket)}\r\n`, error => {
+        if (error) complete("unavailable");
+      });
+    } catch {
+      complete("unavailable");
+    }
+  }
+
+  function packageReady(name) {
+    return status?.complete && status.packages.some(entry => entry.name === name && entry.negotiatedVersion);
+  }
+
+  function startBrowserResponse({ args, multiline }) {
+    if (!packageReady(BROWSER) || multiline.size !== 1 || !multiline.has("json") || args.size !== 3) return;
+    const request = args.get("request");
+    const tag = args.get("_data-tag");
+    if (!isToken(tag) || tag.length > 128 || pending.has(tag) || pending.size >= MAX_PENDING) return;
+    const browser = browserRequests.get(request);
+    if (!browser) return;
+    browserRequests.delete(request);
+    pending.set(tag, { browser, lines: [], bytes: 0, count: 0 });
+  }
+
+  function receiveOutputControl({ name, args, multiline }) {
+    if (!status?.complete || multiline.size) return;
+    if (name === CONTEXT_PROFILE + "-select" && packageReady(CONTEXT_PROFILE)) {
+      const id = args.get("id");
+      if (args.size === 1 && typeof id === "string" && PROFILE_ID.test(id)) {
+        return `#$# SDWC%%CONTEXT-PROFILE%%${JSON.stringify(id)}\r\n`;
+      }
+      return;
+    }
+    if (args.size) return;
+    if (name === CONTEXT_PROFILE + "-reset" && packageReady(CONTEXT_PROFILE)) return "#$# SDWC%%CONTEXT-RESET\r\n";
+    if (name === NOWRAP + "-start" && packageReady(NOWRAP)) return "#$# SDWC-START-NOWRAP\r\n";
+    if (name === NOWRAP + "-end" && packageReady(NOWRAP)) return "#$# SDWC-END-NOWRAP\r\n";
   }
 
   return {
@@ -250,14 +334,39 @@ export function createMudMcp({ write }) {
       } else if (key && message.key === key) {
         if (message.name.startsWith("mcp-negotiate-")) negotiate(message);
         else if (negotiatedEdit && message.name === SIMPLE_EDIT + "-content") startEdit(message);
-        else if (negotiatedEdit && negotiatedVerbEdit) receiveCompanion(message);
+        else if (message.name === BROWSER + "-reply") startBrowserResponse(message);
+        else if (message.name.startsWith(CONTEXT_PROFILE + "-") || message.name.startsWith(NOWRAP + "-")) {
+          const control = receiveOutputControl(message);
+          if (control) return { control };
+        } else if (negotiatedEdit && negotiatedVerbEdit) receiveCompanion(message);
       }
     },
 
     quoteInput(command) {
-      // SDWC has its own legacy control lines, outside MCP.
-      if (!key || /^#\$# SDWC%%[^\r\n]+$/.test(command)) return command;
-      return command.replace(/(^|[\r\n])(#\$[#"])/g, "$1#$\"$2");
+      if (command.startsWith("#$# SDWC%%")) {
+        const match = BROWSER_REQUEST.exec(command);
+        if (!match || !packageReady(BROWSER)) return null;
+        const [, kind, object, member] = match;
+        const overlay = kind.endsWith("-OVERLAY");
+        if (!validMetadata(object) || overlay !== Boolean(member) || (member && !validMetadata(member))) return null;
+        const request = nonce();
+        if (browserRequests.size >= MAX_EDITS) browserRequests.delete(browserRequests.keys().next().value);
+        browserRequests.set(request, kind);
+        return `#$#${BROWSER}-${kind.toLowerCase()} ${key} request: ${request} object: ${quote(object)}` +
+          (member ? ` member: ${quote(member)}` : "");
+      }
+      return key ? command.replace(/(^|[\r\n])(#\$[#"])/g, "$1#$\"$2") : command;
+    },
+
+    renewEdit(id, ticket, acknowledge) {
+      if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) return acknowledge("unavailable");
+      return renew(ticket, (result, reference) => {
+        if (result === "renewed") {
+          if (edits.size >= MAX_EDITS) edits.delete(edits.keys().next().value);
+          edits.set(id, { reference, type: "moo-code", target: true, empty: true });
+        }
+        acknowledge(result);
+      });
     },
 
     save(id, content, note, acknowledge) {
@@ -292,9 +401,11 @@ export function createMudMcp({ write }) {
       negotiatedVerbEdit = false;
       status = null;
       pending.clear();
+      browserRequests.clear();
       edits.clear();
       verbTargets.clear();
-      for (const attempt of saves.values()) attempt.complete("unavailable");
+      for (const attempt of saves.values()) attempt.complete("unconfirmed");
+      for (const complete of renewals.values()) complete("unavailable");
     }
   };
 }

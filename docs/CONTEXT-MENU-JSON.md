@@ -265,7 +265,7 @@ To remove local overrides and use only the registered files, first export a back
 
 This clears local customizations; it does **not** disable the shipped profiles while their files are available. If the merged registry has no profiles, custom menus are disabled and ordinary browser menus remain. A failed reload retains the previous valid registry instead of partially replacing it.
 
-After detecting the webclient and checking permissions, the game may select an already known ID, for example `#$# SDWC%%CONTEXT-PROFILE%%"programmer"`. It must not send JSON bodies, regexes, templates, paths or URLs. `#$# SDWC%%CONTEXT-RESET` clears the session choice at same-connection logout/character changes. See [Server integration and MOO notify examples](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile) for login, role selection and session reset details.
+After identifying the client, the game can select a configured ID or reset the current choice using the [context-profile MCP package](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
 
 Effective selection is: enabled valid global override, then recognized current-session server ID, then `player`, then the first registered profile, otherwise disabled. The server ID is not persisted across sessions. Selecting a staff-named profile in local Options does not grant staff permissions.
 

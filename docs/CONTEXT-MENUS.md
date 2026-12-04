@@ -57,23 +57,11 @@ The worker compiles each configured rule once per valid configuration revision. 
 
 ## Server selection and session boundaries
 
-After detecting the webclient and checking the logged-in player's permissions, the game may send exactly one known profile ID:
-
-```text
-#$# SDWC%%CONTEXT-PROFILE%%"player"
-#$# SDWC%%CONTEXT-PROFILE%%"gm"
-#$# SDWC%%CONTEXT-PROFILE%%"programmer"
-```
-
-Send only the line appropriate to the logged-in user. For MOO `notify()` examples and login/role checks, see [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
+After detecting the webclient and checking the logged-in player's role, send the MCP context-profile package's `select` message with a known ID such as `player`, `gm`, or `programmer`. See [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
 
 No profile object, regex, template, action list or URL is accepted. Invalid/unknown IDs clear the previous server override and use Options selection. There is no automatic command response to profile selection. Configure additional role profiles in client JSON before sending their IDs.
 
-The server ID is memory-only. Connection replacement, transport disconnect/reconnect and failed reconnect reset it; queued old-connection data cannot reactivate it. For same-connection logout/character changes, the game must send this marker before the next profile selection:
-
-```text
-#$# SDWC%%CONTEXT-RESET
-```
+The server ID is memory-only. Connection replacement, transport disconnect/reconnect and failed reconnect reset it; queued old-connection data cannot reactivate it. For same-connection logout/character changes, send the package’s `reset` message before the next profile selection.
 
 Resend the appropriate known ID after login or permission changes, including a player profile when leaving a staff role. The client does not guess identity transitions from prose. Native wrappers can call `DomeBridge.onSessionChange` with `connected`, `disconnected`, `logout` or `character-changed`. Existing Clear Buffer resets output parsing but does not discard the current profile. Global override settings survive session resets.
 

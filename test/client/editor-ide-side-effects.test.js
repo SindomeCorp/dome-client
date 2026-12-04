@@ -159,6 +159,13 @@ test("useIdeMessages routes IDE postMessage events and announces readiness", asy
   });
   assert.deepEqual(calls.shift(), ["ready", { type: "ide-ready" }, "*"]);
 
+  for (const origin of ["http://untrusted.example", window.location.origin]) {
+    window.dispatchEvent(new window.MessageEvent("message", {
+      data: { type: "ide-check-ready" }, source: window.opener, origin
+    }));
+  }
+  assert.deepEqual(calls.splice(0), [["ready", { type: "ide-ready" }, window.location.origin]]);
+
   await act(async () => {
     window.dispatchEvent(new window.MessageEvent("message", {
       data: { type: "ide-open-tab", editor: { editorName: "Look" } }

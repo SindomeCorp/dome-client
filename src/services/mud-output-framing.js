@@ -4,6 +4,7 @@ const MESSAGE = "#$#";
 const QUOTED = "#$\"";
 const MARKER = "#$# dome-client-user";
 const LEGACY_EDIT = "#$# edit";
+const RETIRED_SDWC = "#$# SDWC";
 
 export function createMudOutputFramer() {
   let mode;
@@ -23,7 +24,9 @@ export function createMudOutputFramer() {
     if (line.startsWith(MESSAGE + " ")) {
       if (line === MARKER && complete) return "identity";
       if (line.startsWith(LEGACY_EDIT + " ") || (line === LEGACY_EDIT && complete)) return "legacy-header";
-      if (!complete && [MARKER, LEGACY_EDIT].some(prefix => prefix.startsWith(line))) return;
+      if (line.toUpperCase().startsWith(RETIRED_SDWC)) return "discard";
+      if (!complete && ([MARKER, LEGACY_EDIT].some(prefix => prefix.startsWith(line)) ||
+        RETIRED_SDWC.startsWith(line.toUpperCase()))) return;
       return "raw";
     }
     if (!complete && [MESSAGE, QUOTED].some(prefix => prefix.startsWith(line))) return;

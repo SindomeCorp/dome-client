@@ -74,11 +74,18 @@ export function bindSocketSession({
     if (typeof acknowledge !== "function") return;
     if (!socket.isActive) return acknowledge("unavailable");
     try {
-      mcp.save(id, content, note, result => acknowledge(socket.isActive ? result : "unavailable"));
+      mcp.save(id, content, note, (result, nextTicket) =>
+        acknowledge(socket.isActive ? result : "unconfirmed", nextTicket));
     } catch (error) {
       logError(socket, error);
       acknowledge("unavailable");
     }
+  });
+
+  socket.on("mcp-renew", (id, ticket, acknowledge) => {
+    if (typeof acknowledge !== "function") return;
+    if (!socket.isActive) return acknowledge("unavailable");
+    mcp.renewEdit(id, ticket, result => acknowledge(socket.isActive ? result : "unavailable"));
   });
 
   socket.on("input", async function(command) {
@@ -91,7 +98,9 @@ export function bindSocketSession({
     try {
       const quitting = /^@quit(\r\n)?$/.test(command);
       if (quitting) moo.socketQuit = true;
-      await writeAsync(mcp.quoteInput(command) + "\r\n");
+      const wireCommand = mcp.quoteInput(command);
+      if (wireCommand === null) return;
+      await writeAsync(wireCommand + "\r\n");
       if (!socket.isActive) return;
       if (quitting) {
         socket.isActive = false;

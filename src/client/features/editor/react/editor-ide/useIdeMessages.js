@@ -33,7 +33,11 @@ export function useIdeMessages({
       const current = handlers.current;
       const message = getMessageData(e);
       if (!message) return;
-      if (message.type === "ide-open-tab") {
+      if (message.type === "ide-check-ready") {
+        if (window.opener && e.source === window.opener && e.origin === window.location.origin) {
+          window.opener.postMessage({ type: "ide-ready" }, e.origin);
+        }
+      } else if (message.type === "ide-open-tab") {
         if (message.editor && typeof message.editor === "object") {
           if ((message.editor.contextScratch === true || message.editor.mcpEdit) &&
             (!window.opener || e.source !== window.opener || e.origin !== window.location.origin)) return;
