@@ -3,9 +3,19 @@ import { getSaveMessages } from "./protocol.js";
 
 const EMPTY_VMS_PROMPT_STATE = { open: false, tabId: null, value: "" };
 
+const MCP_SAVE_STATUS = {
+  sent: "Sent to game. Check game output for the result.",
+  saved: "",
+  "saved-warning": "Saved. Check game output for a warning.",
+  rejected: "The game rejected the save. Check game output.",
+  unavailable: "Edit session unavailable. Reopen from the game to send changes.",
+  invalid: "Text exceeds the Simple Edit limits or contains unsupported characters.",
+  unconfirmed: "Could not confirm sending. Check game output before retrying."
+};
+
 export function shouldPromptForVmsNote(tab, ideVmsNoteEnabled) {
   return Boolean(
-    ideVmsNoteEnabled
+    (ideVmsNoteEnabled || tab?.mcpEdit?.target)
       && tab?.command === "@program"
       && String(tab.vmsNote || "").trim() === ""
   );
@@ -46,13 +56,14 @@ export function useIdeSaveFlow({
   parserBlockSave = false,
   revealParserAnnotation = () => {},
   ideVmsNoteEnabled,
+  saveMcpEdit,
   tabs
 }) {
   const [vmsPrompt, setVmsPrompt] = useState(EMPTY_VMS_PROMPT_STATE);
   const vmsPromptInputRef = useRef(null);
+  const sendingMcp = useRef(new Set());
 
   useEffect(() => {
-    if (!ideVmsNoteEnabled) return;
     if (!vmsPrompt.open) return;
     const opener = vmsPromptInputRef.current?.ownerDocument.activeElement;
     const id = setTimeout(() => vmsPromptInputRef.current?.focus(), 0);
@@ -60,22 +71,33 @@ export function useIdeSaveFlow({
       clearTimeout(id);
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [ideVmsNoteEnabled, vmsPrompt.open]);
+  }, [vmsPrompt.open]);
 
-  const runSave = (tab, vmsNoteLine = null) => saveTab({
-    dispatchIde,
-    emitInput,
-    getEditorValue,
-    getParserAnnotations,
-    parserBlockSave,
-    revealParserAnnotation,
-    tab,
-    vmsNoteLine
-  });
+  const runSave = (tab, vmsNoteLine = null) => {
+    if (tab?.mcpEdit) {
+      if (sendingMcp.current.has(tab.id)) return false;
+      const content = getEditorValue(tab.id);
+      if (typeof content !== "string") return false;
+      const report = (message, confirmed = false) => dispatchIde({
+        type: "reportMcpSave", id: tab.id, content, message, confirmed
+      });
+      sendingMcp.current.add(tab.id);
+      report("Sending to game…");
+      saveMcpEdit(tab.mcpEdit.id, content, vmsNoteLine, result => {
+        sendingMcp.current.delete(tab.id);
+        report(MCP_SAVE_STATUS[result] ?? MCP_SAVE_STATUS.unconfirmed, result === "saved" || result === "saved-warning");
+      });
+      return true;
+    }
+    return saveTab({
+      dispatchIde, emitInput, getEditorValue, getParserAnnotations, parserBlockSave,
+      revealParserAnnotation, tab, vmsNoteLine
+    });
+  };
 
   const onSave = () => {
     const tab = tabs.find((t) => t.id === active);
-    if (!tab || !tab.commandTarget || tab.commandTarget === "none") return;
+    if (!tab || (!tab.mcpEdit && (!tab.commandTarget || tab.commandTarget === "none"))) return;
     if (parserBlockSave && tab.command === "@program") {
       const firstError = getParserAnnotations(tab.id)
         .find((annotation) => annotation?.type === "error");
@@ -88,7 +110,7 @@ export function useIdeSaveFlow({
       setVmsPrompt({ open: true, tabId: tab.id, value: tab.vmsNote || "" });
       return;
     }
-    const shouldSendVmsLine = ideVmsNoteEnabled && tab.command === "@program";
+    const shouldSendVmsLine = (ideVmsNoteEnabled || tab.mcpEdit?.target) && tab.command === "@program";
     const vmsNote = shouldSendVmsLine ? String(tab.vmsNote || "") : "";
     const didSave = runSave(tab, shouldSendVmsLine ? vmsNote : null);
     if (didSave && ideVmsNoteEnabled && vmsPrompt.open) {
@@ -108,6 +130,7 @@ export function useIdeSaveFlow({
       return;
     }
     const nextNote = vmsPrompt.value || "";
+    if (targetTab.mcpEdit?.target && !nextNote.trim()) return;
     const didSave = runSave({ ...targetTab, vmsNote: nextNote }, nextNote);
     if (!didSave) return;
     dispatchIde({ type: "updateVmsNote", id: targetTab.id, vmsNote: nextNote });

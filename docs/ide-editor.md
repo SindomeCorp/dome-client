@@ -44,7 +44,7 @@ Tab types include:
 
 The IDE tracks recently active tabs and uses that history for fallback focus when closing the active tab.
 
-## Save Flow
+## Legacy Save Flow
 
 Save action (`Ctrl/Cmd+S`) behavior:
 
@@ -58,6 +58,48 @@ When `EDITOR_IDE_PARSER=moo`, the IDE can show local MOO parser diagnostics in
 `@program` tabs. If `EDITOR_IDE_PARSER_BLOCK_SAVE=true`, visible parser errors
 block `@program` saves and move the editor to the first error. When the block
 flag is false, diagnostics remain local-only and saves continue to send.
+
+## MUD Client Protocol (MCP) Simple Edit
+
+On a game that offers MCP 2.1 and advertises `dns-org-mud-moo-simpleedit`
+1.0, use the game's edit command to open the document in the IDE. Allow
+pop-ups for the client. The IDE uses MOO syntax highlighting and diagnostics
+for `moo-code`, and plain text for `string` and `string-list`.
+
+**Save** sends the document back over the same game connection using the
+original reference and type supplied by the game. Simple Edit has no save
+acknowledgment. The editor reports when the text was sent and keeps changed
+text marked unsaved. Check game output for compile or permission errors,
+or reopen from the game to verify the stored version. A disconnect leaves
+the tab and draft open. Reopen the document in the new session and copy any
+changes you want to send again.
+
+The client supports Simple Edit 1.0 and package negotiation with both 1.0
+and 2.0 peers. The client accepts up to 8 concurrent incoming documents,
+8,192 lines and 256 KiB per document, including line separators, and 16 KiB
+per wire line. Save handles are kept for the 64 most recent edits on the
+connection. Legacy local editing, SDWC commands and VMS saves use their
+existing workflows.
+
+[MCP 2.1 specification](https://www.moo.mud.org/mcp2/mcp2.html) ·
+[Simple Edit specification](https://www.moo.mud.org/mcp/simpleedit.html)
+
+### Sindome VMS saves
+
+Anaconda DEV offers MCP verb editing to authorized programmers and wizards.
+Reconnect to negotiate MCP, then use `@edit` as usual. With the Sindome VMS
+companion (`dns-org-sindome-verbedit` 1.0), the IDE prompts for the VMS note
+when you save. Standard Simple Edit clients receive the prompt in the game.
+Clients that do not negotiate Simple Edit use the legacy editor workflow.
+
+The companion sends the exact verb target and VMS requirement ahead of
+Simple Edit content. On Save the client sends the VMS note and a request
+identifier on the companion package, followed by the standard Simple Edit
+document. The companion returns a result for that request. A successful
+compile marks the submitted revision saved, including when the game reports
+an export warning. Later typing stays unsaved. If the save is rejected or
+the connection drops, the draft stays open. Reopen from the game to check an
+uncertain result before retrying.
 
 ## Supported Edit Commands
 

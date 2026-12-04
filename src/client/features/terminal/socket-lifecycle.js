@@ -155,6 +155,25 @@ export function setupSocket({
   ioSocket.on("data", (part) => {
     if (client.socket === ioSocket && sessionActive) client.parseSocketData?.(part);
   });
+  ioSocket.on("mcp-editor", ({ id, name, type, content, target }) => {
+    const generation = sessionGeneration;
+    const open = () => {
+      if (client.socket !== ioSocket || !sessionActive || generation !== sessionGeneration) return;
+      try {
+        client.openIDE?.({
+          name: `mcp:${id}`,
+          editorName: name,
+          buffer: content,
+          mcpEdit: { id, type, target }
+        });
+      } catch (error) {
+        log.warn("Could not open the Simple Edit tab", error);
+        client.health?.showStatus("Allow pop-ups for this site and try editing again.");
+      }
+    };
+    if (client.outputWindows) client.outputWindows.inputQueue.task(open);
+    else open();
+  });
   ioSocket.on("error", (e) => {
     if (client.socket !== ioSocket) return;
     if (e?.code === "MUD_DESTINATION_BLOCKED") {

@@ -679,6 +679,74 @@ test("EditorIDE prompts for VMS notes before saving program tabs when enabled", 
   ]);
 });
 
+test("Simple Edit only sends on explicit Save and leaves the draft unconfirmed", async (t) => {
+  const { window, emit } = await renderEditorIde(t, { "data-ide-vms-note-enabled": "true" });
+  window.opener = window;
+  const send = t.mock.fn();
+  Object.assign(globalThis.__editorIdeSocket, { connected: true, timeout: () => ({ emit: send }) });
+  await openTab(window, {
+    name: "mcp:fixture",
+    editorName: "Fixture verb",
+    buffer: "return 41;",
+    mcpEdit: { id: "fixture", type: "moo-code" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  assert.equal(editor.session.mode, "ace/mode/moo");
+  await act(async () => editor.setTestValue("return );"));
+  assert.equal(send.mock.callCount(), 0);
+
+  await click(window, getButtonByText(window, "Save"));
+  const [event, id, body, acknowledge] = send.mock.calls[0].arguments;
+  assert.deepEqual([event, id, body], ["mcp-save", "fixture", "return );"]);
+  await act(async () => acknowledge(null, "sent"));
+  assert.equal(window.document.querySelector("[role=status]").textContent, "Sent to game. Check game output for the result.");
+  assert.match(window.document.body.textContent, /Unsaved/);
+  assert.equal(emit.mock.callCount(), 0);
+  assert.doesNotMatch(window.document.body.textContent, /VMS Save Note/);
+
+  globalThis.__editorIdeSocket.connected = false;
+  await click(window, getButtonByText(window, "Save"));
+  assert.match(window.document.querySelector("[role=status]").textContent, /Edit session unavailable/);
+  assert.equal(editor.getValue(), "return );");
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test("the verb pilot reuses the VMS shortcut and only marks the submitted revision clean", async (t) => {
+  const { window, emit } = await renderEditorIde(t, {
+    "data-editor-parser": "moo",
+    "data-ide-vms-note-enabled": "true"
+  });
+  window.opener = window;
+  const send = t.mock.fn();
+  Object.assign(globalThis.__editorIdeSocket, { connected: true, timeout: () => ({ emit: send }) });
+  await openTab(window, {
+    name: "mcp:pilot",
+    editorName: "Pilot verb",
+    buffer: "return 41;",
+    mcpEdit: { id: "pilot", type: "moo-code", target: "#12:probe any none none" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await keydown(window, "s", { ctrlKey: true });
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  assert.ok(input);
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Update pilot fixture." } });
+  });
+  assert.equal(send.mock.callCount(), 0);
+  await click(window, getButtonByText(window, "Submit"));
+  const [event, id, body, note, acknowledge] = send.mock.calls[0].arguments;
+  assert.deepEqual([event, id, body, note], ["mcp-save", "pilot", "return 42;", "Update pilot fixture."]);
+  await act(async () => editor.setTestValue("return 43;"));
+  await act(async () => acknowledge(null, "saved"));
+  assert.match(window.document.body.textContent, /Unsaved/);
+  assert.equal(editor.getValue(), "return 43;");
+  await act(async () => editor.setTestValue("return 42;"));
+  assert.match(window.document.body.textContent, /Saved/);
+  assert.equal(emit.mock.callCount(), 0);
+});
+
 test("EditorIDE toolbar switches between horizontal and vertical tabs", async (t) => {
   const { window } = await renderEditorIde(t);
   const horizontal = window.document.querySelector("button[aria-label='Horizontal tabs (top)']");

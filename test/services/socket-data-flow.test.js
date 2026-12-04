@@ -122,7 +122,7 @@ test("forwardMudData responds to dome-client-user marker", async () => {
   const context = createContext();
   await forwardMudData({
     ...context,
-    data: Buffer.from("hi #$# dome-client-user"),
+    data: Buffer.from("#$# dome-client-user\r\n"),
     shortenEnabled: true,
     shortenUrls: async () => "short",
     getUserIdentity: () => "127.0.0.9"

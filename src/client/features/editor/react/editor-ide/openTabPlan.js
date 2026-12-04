@@ -17,7 +17,9 @@ function createEditorTabId() {
 
 export function classifyEditorCommand(editor) {
   const title = buildTitle(editor);
-  const { command, commandTarget } = parseCommand(editor.uploadCommand || "");
+  const { command, commandTarget } = editor.mcpEdit?.target
+    ? { command: "@program", commandTarget: editor.mcpEdit.target }
+    : parseCommand(editor.uploadCommand || "");
   const name = editor.name || `${editor.editorName || ""}|${commandTarget || ""}`;
   const isProgramCommand = command === "@program";
   const isEditVerbTarget = command === "@edit" && commandTarget.includes(":");
@@ -41,7 +43,7 @@ export function buildOpenTabPlan(editor, documents, idFactory = createEditorTabI
   const existing = documents.find((tab) => tab.name === classification.name);
   if (existing) {
     return {
-      duplicateMessage: DUPLICATE_TAB_MESSAGE,
+      duplicateMessage: editor.mcpEdit ? null : DUPLICATE_TAB_MESSAGE,
       id: existing.id,
       type: "activateExisting"
     };

@@ -20,7 +20,7 @@ import {
   ideReducer,
   initialIdeState
 } from "./editor-ide/state.js";
-import { emitInput } from "./editor-ide/socketAdapter.js";
+import { emitInput, saveMcpEdit } from "./editor-ide/socketAdapter.js";
 import { useAceEditors } from "./editor-ide/useAceEditors.js";
 import { useIdeConfig } from "./editor-ide/useIdeConfig.js";
 import { useIdeMessages } from "./editor-ide/useIdeMessages.js";
@@ -131,6 +131,7 @@ export default function EditorIDE() {
     ideVmsNoteEnabled,
     parserBlockSave: editorParserBlockSave,
     revealParserAnnotation,
+    saveMcpEdit,
     tabs
   });
 
@@ -183,7 +184,7 @@ export default function EditorIDE() {
     const plan = buildOpenTabPlan(editor, documents);
     if (plan.type === "activateExisting") {
       dispatchIde({ type: "activateTab", id: plan.id });
-      emitInput(plan.duplicateMessage);
+      if (plan.duplicateMessage) emitInput(plan.duplicateMessage);
       return;
     }
     const shouldOpenObjectBrowser = ideObjectBrowserEnabled && plan.objectBrowser;
@@ -394,7 +395,7 @@ export default function EditorIDE() {
       </div>
       <HoverOverlay overlay={hoverOverlay} />
       <VmsPromptDialog
-        enabled={ideVmsNoteEnabled}
+        enabled={ideVmsNoteEnabled || vmsPrompt.open}
         inputRef={vmsPromptInputRef}
         onCancel={cancelVmsPrompt}
         onChange={setVmsPromptValue}

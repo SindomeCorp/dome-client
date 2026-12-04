@@ -122,13 +122,12 @@ export function EditorToolbar({
                     activeTab?.dirty ? "bg-warn-500" : "bg-ok-500"
                   }`}
                 />
-                {activeTab?.dirty ? "Unsaved" : "Saved"}
+                {activeTab?.dirty ? "Unsaved" : activeTab?.mcpEdit && !activeTab.mcpEdit.target ? "From game" : "Saved"}
               </span>
             </div>
           )}
 
-          {activeTab?.commandTarget &&
-          activeTab.commandTarget !== "none" && (
+          {(activeTab?.mcpEdit || (activeTab?.commandTarget && activeTab.commandTarget !== "none")) && (
             <button
               onClick={onSave}
               className="inline-flex items-center gap-1 md:gap-2 px-1 py-0.5 text-[11px] md:px-4 md:py-2 md:text-base rounded-md bg-brand-600 text-ink-invert hover:bg-brand-500 active:translate-y-[0.5px] transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/50"
@@ -169,6 +168,9 @@ export function EditorToolbar({
       <div className="mt-1 text-center text-xs text-ink-muted truncate md:hidden">
         {editingLabel}
       </div>
+      {activeTab?.mcpEdit && (
+        <div role="status" className="text-xs text-ink-muted">{activeTab.mcpSaveStatus}</div>
+      )}
     </div>
   );
 }

@@ -40,9 +40,28 @@ export function ideReducer(state, action) {
       ...state,
       documents: state.documents.map((document) =>
         document.id === action.id
-          ? { ...document, content: action.content, dirty: action.content !== document.savedContent }
+          ? {
+            ...document,
+            content: action.content,
+            dirty: action.content !== document.savedContent,
+            ...(document.mcpEdit ? { mcpSaveStatus: "" } : {})
+          }
           : document
       )
+    };
+  case "reportMcpSave":
+    return {
+      ...state,
+      documents: state.documents.map((document) => {
+        if (document.id !== action.id) return document;
+        if (action.confirmed) {
+          return {
+            ...document, savedContent: action.content, dirty: document.content !== action.content,
+            mcpSaveStatus: action.message
+          };
+        }
+        return document.content === action.content ? { ...document, mcpSaveStatus: action.message } : document;
+      })
     };
   case "markDocumentSaved":
     return {

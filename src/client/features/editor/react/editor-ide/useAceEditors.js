@@ -83,19 +83,20 @@ export function useAceEditors({
     });
   }, [wordWrap]);
 
-  const setEditorRef = (id, node, content, command, commandTarget = "", contextScratch = false) => {
+  const setEditorRef = (id, node, content, command, commandTarget = "", contextScratch = false, mcpType) => {
     if (!node || editors.current[id]) return;
     if (typeof ace?.edit !== "function") return;
 
     const ed = ace.edit(node);
     if (!ed || typeof ed.getSession !== "function") return;
     const isProgram = command === "@program";
+    const parser = mcpType === "moo-code" && !isProgram ? "moo" : editorParser;
     const editingObjectId = getEditingObjectId(command, commandTarget);
     const lineLimit = getLineLimit(command, lineLimits);
 
     configureEditorTheme(ed, editorTheme);
-    if (isProgram) {
-      configureEditorParser(ed, editorParser);
+    if (isProgram || mcpType === "moo-code") {
+      configureEditorParser(ed, parser);
     } else {
       ed.getSession().setMode("ace/mode/text");
     }
@@ -107,8 +108,8 @@ export function useAceEditors({
     ed.setOption("wrap", wordWrap ? "free" : "off");
     ed.renderer.updateFull();
     ed.setValue(content, -1);
-    if (isProgram) {
-      diagnostics.current[id] = attachMooParserDiagnostics(ed, editorParser, {
+    if (isProgram || mcpType === "moo-code") {
+      diagnostics.current[id] = attachMooParserDiagnostics(ed, parser, {
         onAnnotations: (annotations) => {
           parserAnnotations.current[id] = annotations;
         }
@@ -165,7 +166,7 @@ export function useAceEditors({
       pendingOverlayKey.current = "";
     };
     ed.on("mousemove", (event) => {
-      if (contextScratch) return;
+      if (contextScratch || (mcpType && !commandTarget)) return;
       if (!ideHoverOverlaysEnabled) return;
       const pos = event?.getDocumentPosition?.();
       const domEvent = event?.domEvent;

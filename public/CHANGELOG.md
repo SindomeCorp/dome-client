@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-04
+
+### Added
+- Open and edit MOO verbs and text in the IDE on games that support MUD Client Protocol 2.1 and Simple Edit 1.0.
+- Prompt for a VMS note in the IDE and confirm that the game saved the verb when the Sindome VMS companion is available.
+
 ## 2026-12-01
 
 ### Fixed

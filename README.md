@@ -257,6 +257,10 @@ When `NODE_SOCKET_PROXIED=true`, block-list checks use the left-most `X-Forwarde
 
 The in-browser editor uses [Ace](https://ace.c9.io/) v1.45.2 with a custom MOO mode and optional Vim keybindings. Custom modules live under `src/client/features/editor/ace` and are bundled during the build. Run `npm start` or `npm run build` after editing these modules to regenerate client assets. See [docs/ace-notes.md](docs/ace-notes.md) for details.
 
+Games that offer MUD Client Protocol 2.1 and Simple Edit 1.0 can open verbs and
+text in the IDE. See the [IDE guide](docs/ide-editor.md#mud-client-protocol-mcp-simple-edit)
+for the save workflow and protocol limits.
+
 ## Advanced Setup Guides
 
 ### MOO Verbs for Local Editing

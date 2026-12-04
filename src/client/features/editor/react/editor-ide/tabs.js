@@ -69,6 +69,7 @@ export function createEditableTab({
     savedContent: editor.contextScratch === true ? null : editor.buffer || "",
     dirty: editor.contextScratch === true,
     ...(editor.contextScratch === true ? { contextScratch: true } : {}),
+    ...(editor.mcpEdit ? { mcpEdit: editor.mcpEdit } : {}),
     vmsNote: isProgramCommand ? "" : null
   };
 }
