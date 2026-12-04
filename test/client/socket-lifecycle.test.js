@@ -2,10 +2,13 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { JSDOM } from "jsdom";
+import ejs from "ejs";
 import { SOCKET_STATE_ENUM, logger } from "../../src/client/core/constants.js";
 import { createClientState } from "../../src/client/core/client-state.js";
 import { setupClientPreferences } from "../../src/client/core/preferences.js";
 import { store as clientStore } from "../../src/client/core/store.js";
+import { setupClientOptionsTabs } from "../../src/client/features/options/page/tabs.js";
+import { CLIENT_OPTION_GROUPS } from "../../src/shared/client-options.js";
 
 const dome = createClientState();
 
@@ -138,6 +141,62 @@ test("MCP verb tab identity survives a new socket and includes the game and verb
   assert.notEqual(openEdit("same-game.example", "third", "#12:probe any none none").name, original.name);
   assert.notEqual(openEdit("other-game.example", "fourth", "#12:probe this none this").name, original.name);
   assert.notEqual(openEdit("same-game.example", "text-one").name, openEdit("same-game.example", "text-two").name);
+});
+
+test("Options shows live MCP packages and clears them when the connection changes", async () => {
+  const overlay = await ejs.renderFile("views/partials/client-options-overlay.ejs", {
+    clientOptionGroups: CLIENT_OPTION_GROUPS,
+    contextMenus: { enabled: false },
+    outputWindows: { enabled: false },
+    shortenEnabled: false
+  });
+  const doc = window.document;
+  const container = doc.createElement("div");
+  container.innerHTML = overlay;
+  doc.body.append(container);
+  try {
+    setupClientOptionsTabs({ root: container });
+    const client = createClientState();
+    client.disconnectView = dome.disconnectView;
+    const first = new EventEmitter();
+    const second = new EventEmitter();
+    first.disconnect = () => {};
+    const connect = ioSocket => setupSocket({
+      client, ioClient: () => ioSocket, sleepFn: async () => {}
+    });
+    connect(first);
+    container.querySelector("#client-options-tab-protocols").click();
+    assert.equal(container.querySelector("#client-options-panel-protocols").classList.contains("hide"), false);
+    assert.equal(container.querySelector("#protocol-tab-mcp").getAttribute("aria-selected"), "true");
+    const summary = container.querySelector("#mcp-status-summary");
+    const table = container.querySelector("#mcp-packages");
+    assert.equal(summary.textContent, "No MCP detected.");
+    assert.equal(table.hidden, true);
+    const status = { minVersion: "2.1", maxVersion: "2.1", negotiatedVersion: "2.1", complete: false, packages: [] };
+    first.emit("connected");
+    first.emit("mcp-status", status);
+    assert.match(summary.textContent, /Waiting for package reports/);
+    first.emit("mcp-status", {
+      ...status,
+      packages: [
+        { name: "example", minVersion: "1.0", maxVersion: "2.0", negotiatedVersion: null },
+        { name: "simpleedit", minVersion: "1.0", maxVersion: "1.0", negotiatedVersion: "1.0" }
+      ]
+    });
+    assert.equal(table.hidden, false);
+    assert.deepEqual([...table.tBodies[0].rows].map(row => [...row.cells].map(cell => cell.textContent)), [
+      ["example", "1.0–2.0", "Not negotiated"], ["simpleedit", "1.0", "Negotiated 1.0"]
+    ]);
+    first.emit("disconnect");
+    assert.equal(summary.textContent, "No MCP detected.");
+    assert.equal(table.hidden, true);
+    connect(second);
+    second.emit("connected");
+    first.emit("mcp-status", status);
+    assert.equal(summary.textContent, "No MCP detected.");
+  } finally {
+    container.remove();
+  }
 });
 
 test("blocked multi-MUD destinations appear in output without a status service", () => {

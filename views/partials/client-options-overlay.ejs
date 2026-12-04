@@ -16,6 +16,7 @@
         <% if (typeof outputWindows === "undefined" || outputWindows.enabled !== false) { %>
         <button type="button" id="client-options-tab-output" class="client-options-tab" role="tab" aria-selected="false" aria-controls="client-options-panel-output" data-tab="output">Output Windows</button>
         <% } %>
+        <button type="button" id="client-options-tab-protocols" class="client-options-tab" role="tab" aria-selected="false" aria-controls="client-options-panel-protocols" data-tab="protocols">Protocols</button>
         <button type="button" id="client-options-tab-importexport" class="client-options-tab" role="tab" aria-selected="false" aria-controls="client-options-panel-importexport" data-tab="importexport">Import/Export</button>
       </div>
       <% if (typeof outputWindows === "undefined" || outputWindows.enabled !== false) { %>
@@ -56,6 +57,20 @@
         <% clientOptionGroups.editor.forEach(function(option) { %>
         <%- include("client-option-row", { option: option }) %>
         <% }); %>
+      </div>
+      <div id="client-options-panel-protocols" class="client-options-panel hide" role="tabpanel" aria-labelledby="client-options-tab-protocols" data-tab-panel="protocols">
+        <div class="protocol-tabs" role="tablist" aria-label="Supported protocols">
+          <button type="button" id="protocol-tab-mcp" class="protocol-tab active" role="tab" aria-selected="true" aria-controls="protocol-panel-mcp" data-protocol-tab="mcp">MCP</button>
+        </div>
+        <div id="protocol-panel-mcp" role="tabpanel" aria-labelledby="protocol-tab-mcp" data-protocol-panel="mcp" tabindex="0">
+          <p id="mcp-status-summary" role="status">No MCP detected.</p>
+          <table id="mcp-packages" aria-label="MCP packages reported by the server" hidden>
+            <thead>
+              <tr><th scope="col">Package</th><th scope="col">Advertised version</th><th scope="col">Dome Client status</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
       <div id="client-options-panel-importexport" class="client-options-panel hide" role="tabpanel" aria-labelledby="client-options-tab-importexport" data-tab-panel="importexport">
         <div id="client-options-import-export-indicator" class="hide" aria-live="polite">Saved</div>

@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 import { logger, SOCKET_STATE_ENUM } from "../../core/constants.js";
 import { store } from "../../core/store.js";
+import { renderMcpStatus } from "../options/page/mcp-status.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -28,6 +29,7 @@ export function setupSocket({
 } = {}) {
   client.resetOutputStream?.();
   client.contextMenus?.resetSession();
+  renderMcpStatus(doc);
   const previousSocket = client.socket;
   client.socket = undefined;
   previousSocket?.disconnect?.();
@@ -36,6 +38,7 @@ export function setupSocket({
   const endSession = () => {
     sessionActive = false;
     sessionGeneration++;
+    renderMcpStatus(doc);
   };
   const onDisconnectedHandler = function() {
     if (client.socket !== ioSocket) return;
@@ -155,6 +158,9 @@ export function setupSocket({
   });
   ioSocket.on("data", (part) => {
     if (client.socket === ioSocket && sessionActive) client.parseSocketData?.(part);
+  });
+  ioSocket.on("mcp-status", (status) => {
+    if (client.socket === ioSocket && sessionActive) renderMcpStatus(doc, status);
   });
   ioSocket.on("mcp-editor", ({ id, name, type, content, target }) => {
     const generation = sessionGeneration;

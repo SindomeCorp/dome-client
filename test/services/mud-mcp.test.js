@@ -15,6 +15,7 @@ function createSession(shortenUrls) {
   const socket = new EventEmitter();
   const writes = [];
   const events = [];
+  const statuses = [];
   upstream.write = (packet, _encoding, done) => {
     writes.push(packet);
     done?.();
@@ -23,12 +24,14 @@ function createSession(shortenUrls) {
   socket.shortenUrls = Boolean(shortenUrls);
   socket.on("data", value => events.push(["data", value]));
   socket.on("mcp-editor", value => events.push(["editor", value]));
+  socket.on("mcp-status", status => statuses.push(status));
   bindSocketSession({
     socket, moo: upstream, logger, poweredBy: "Fixture", logUser() {}, logError: logger.error
   });
   return {
     writes,
     events,
+    statuses,
     upstream,
     input: value => socket.emit("input", value),
     receive: data => forwardMudData({
@@ -38,6 +41,37 @@ function createSession(shortenUrls) {
     sendEdit: (id, text, note = null) => new Promise(resolve => socket.emit("mcp-save", id, text, note, resolve))
   };
 }
+
+test("reports MCP detection and every valid advertised package with the selected versions", async () => {
+  const incompatible = createSession();
+  await incompatible.receive("#$#mcp version: 1.0\r\n");
+  assert.equal(incompatible.writes.length, 0);
+  assert.equal(incompatible.statuses[0].negotiatedVersion, null);
+
+  const session = createSession();
+  const key = await negotiate(session, { end: false });
+  assert.deepEqual(session.statuses[0], {
+    minVersion: "2.1", maxVersion: "2.1", negotiatedVersion: "2.1", complete: false, packages: [], truncated: false
+  });
+  await session.receive(
+    `#$#mcp-negotiate-can ${key} package: MCP-NEGOTIATE min-version: 1.0 max-version: 3.0\r\n` +
+    `#$#mcp-negotiate-can ${key} package: example-package min-version: 2.1 max-version: 2.4\r\n` +
+    `#$#mcp-negotiate-can ${key} package: ${COMPANION} min-version: 2.0 max-version: 2.0\r\n` +
+    `#$#mcp-negotiate-can ${key} package: malformed min-version: 2.0 max-version: 1.0\r\n` +
+    "#$#mcp-negotiate-can wrong-key package: ignored min-version: 1.0 max-version: 1.0\r\n"
+  );
+  assert.deepEqual(session.statuses.at(-1).packages, [
+    { name: PACKAGE, minVersion: "1.0", maxVersion: "1.0", negotiatedVersion: "1.0" },
+    { name: "mcp-negotiate", minVersion: "1.0", maxVersion: "3.0", negotiatedVersion: "2.0" },
+    { name: "example-package", minVersion: "2.1", maxVersion: "2.4", negotiatedVersion: null },
+    { name: COMPANION, minVersion: "2.0", maxVersion: "2.0", negotiatedVersion: null }
+  ]);
+  await session.receive(`#$#mcp-negotiate-end ${key}\r\n`);
+  assert.equal(session.statuses.at(-1).complete, true);
+  const closed = session.statuses.length;
+  await session.receive(`#$#mcp-negotiate-can ${key} package: late min-version: 1.0 max-version: 1.0\r\n`);
+  assert.equal(session.statuses.length, closed);
+});
 
 async function negotiate(session, { end = true, companion = false } = {}) {
   await session.receive("#$");

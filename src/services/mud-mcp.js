@@ -10,6 +10,13 @@ const MAX_DOCUMENT_BYTES = 256 * 1024;
 const MAX_DOCUMENT_LINES = 8192;
 const MAX_PENDING = 8;
 const MAX_EDITS = 64;
+const MAX_REPORTED_PACKAGES = 128;
+const MCP_VERSION = "2.1";
+const PACKAGE_VERSIONS = new Map([
+  ["mcp-negotiate", ["1.0", "2.0"]],
+  [SIMPLE_EDIT, ["1.0", "1.0"]],
+  [VERB_EDIT, ["1.0", "1.0"]]
+]);
 const IDENT = "[a-zA-Z_][a-zA-Z_0-9-]*";
 const TOKEN = "[!-~]+";
 const UNQUOTED = /^[!-~]+$/;
@@ -20,6 +27,7 @@ const INVALID_TEXT = /[\x00-\x08\x0a-\x1f\x7f]/u;
 const CONTINUATION = new RegExp(`^\\* +(${TOKEN}) +(${IDENT}): (.*)$`, "s");
 const TERMINATOR = new RegExp(`^: +(${TOKEN})$`);
 const HEADER = new RegExp(`^(${IDENT})(?= |$)`);
+const PACKAGE_NAME = new RegExp(`^${IDENT}$`);
 const AUTH = new RegExp(` +(${TOKEN})`, "y");
 const FIELD = new RegExp(` +(${IDENT})(\\*)?: +(?:"((?:[^"\\\\]|\\\\["\\\\])*)"|(${TOKEN}))`, "y");
 
@@ -63,10 +71,17 @@ function parseVersion(version) {
   return major * 1_000_000 + minor;
 }
 
-function supports(minimum, maximum, wanted) {
-  const min = parseVersion(minimum);
-  const max = parseVersion(maximum);
-  return min !== null && max !== null && min <= wanted && wanted <= max;
+function versionRange(minVersion, maxVersion) {
+  const min = parseVersion(minVersion);
+  const max = parseVersion(maxVersion);
+  return min !== null && max !== null && min <= max ? { min, max } : null;
+}
+
+function selectPackageVersion(range, versions) {
+  if (!versions) return null;
+  const minimum = Math.max(range.min, parseVersion(versions[0]));
+  const maximum = Math.min(range.max, parseVersion(versions[1]));
+  return minimum <= maximum ? `${Math.floor(maximum / 1_000_000)}.${maximum % 1_000_000}` : null;
 }
 
 function quote(value) {
@@ -85,31 +100,58 @@ export function createMudMcp({ write }) {
   let key;
   let negotiatedEdit = false;
   let negotiatedVerbEdit = false;
-  let negotiationEnded = false;
+  let status = null;
   const pending = new Map();
   const edits = new Map();
   const verbTargets = new Map();
   const saves = new Map();
 
+  function detectMcp(args) {
+    if (key) return;
+    const minVersion = args.get("version");
+    const maxVersion = args.get("to") ?? minVersion;
+    const range = versionRange(minVersion, maxVersion);
+    if (!range) return;
+    const negotiatedVersion = args.has("to") ? selectPackageVersion(range, [MCP_VERSION, MCP_VERSION]) : null;
+    status = { minVersion, maxVersion, negotiatedVersion, complete: false, packages: [], truncated: false };
+    if (!negotiatedVersion) return;
+    key = nonce();
+    write([
+      `#$#mcp authentication-key: ${key} version: ${MCP_VERSION} to: ${MCP_VERSION}`,
+      ...Array.from(PACKAGE_VERSIONS, ([name, [min, max]]) =>
+        `#$#mcp-negotiate-can ${key} package: ${name} min-version: ${min} max-version: ${max}`),
+      `#$#mcp-negotiate-end ${key}\r\n`
+    ].join("\r\n"));
+  }
+
+  function reportPackage(args) {
+    const name = args.get("package")?.toLowerCase();
+    const minVersion = args.get("min-version");
+    const maxVersion = args.get("max-version");
+    const range = versionRange(minVersion, maxVersion);
+    if (!name || name.length > 128 || !PACKAGE_NAME.test(name) || !range) return;
+    const versions = PACKAGE_VERSIONS.get(name);
+    const selected = selectPackageVersion(range, versions);
+    if (name === SIMPLE_EDIT) negotiatedEdit ||= selected !== null;
+    if (name === VERB_EDIT) negotiatedVerbEdit ||= selected !== null;
+
+    const { packages } = status;
+    const index = packages.findIndex(entry => entry.name === name);
+    const previous = packages[index];
+    if (previous?.minVersion === minVersion && previous.maxVersion === maxVersion) return;
+    if (!previous && !versions && packages.length >= MAX_REPORTED_PACKAGES) {
+      if (!status.truncated) status = { ...status, truncated: true };
+      return;
+    }
+    const report = { name, minVersion, maxVersion, negotiatedVersion: previous?.negotiatedVersion ?? selected };
+    status = { ...status, packages: previous ? packages.with(index, report) : [...packages, report] };
+  }
+
   function negotiate({ name, args, multiline }) {
     if (multiline.size) return;
-    if (name === "mcp" && !key && supports(args.get("version"), args.get("to"), 2_000_001)) {
-      key = nonce();
-      write([
-        `#$#mcp authentication-key: ${key} version: 2.1 to: 2.1`,
-        `#$#mcp-negotiate-can ${key} package: mcp-negotiate min-version: 1.0 max-version: 2.0`,
-        `#$#mcp-negotiate-can ${key} package: ${SIMPLE_EDIT} min-version: 1.0 max-version: 1.0`,
-        `#$#mcp-negotiate-can ${key} package: ${VERB_EDIT} min-version: 1.0 max-version: 1.0`,
-        `#$#mcp-negotiate-end ${key}\r\n`
-      ].join("\r\n"));
-    } else if (name === "mcp-negotiate-can" && !negotiationEnded) {
-      const name = args.get("package")?.toLowerCase();
-      const supported = supports(args.get("min-version"), args.get("max-version"), 1_000_000);
-      if (name === SIMPLE_EDIT) negotiatedEdit ||= supported;
-      if (name === VERB_EDIT) negotiatedVerbEdit ||= supported;
-    } else if (name === "mcp-negotiate-end" && !args.size) {
-      negotiationEnded = true;
-    }
+    if (name === "mcp") detectMcp(args);
+    else if (!status.complete && name === "mcp-negotiate-can") reportPackage(args);
+    else if (!status.complete && name === "mcp-negotiate-end" && !args.size) status = { ...status, complete: true };
   }
 
   function startEdit({ args, multiline }) {
@@ -189,6 +231,8 @@ export function createMudMcp({ write }) {
   }
 
   return {
+    get status() { return status; },
+
     receive(line, overflow = false) {
       const body = line.slice(3);
       if (body.startsWith("*")) {
@@ -246,7 +290,7 @@ export function createMudMcp({ write }) {
       key = undefined;
       negotiatedEdit = false;
       negotiatedVerbEdit = false;
-      negotiationEnded = false;
+      status = null;
       pending.clear();
       edits.clear();
       verbTargets.clear();

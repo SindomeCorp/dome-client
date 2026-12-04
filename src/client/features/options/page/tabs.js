@@ -36,6 +36,7 @@ function setupClientOptionsTabs({ root = document, presentation = false } = {}) 
   if (!presentation) {
     setupTabGroup(root, ".client-options-tab", ".client-options-panel", "tab", "tabPanel");
     setupTabGroup(root, ".context-menu-tab", "[data-context-panel]", "contextTab", "contextPanel");
+    setupTabGroup(root, ".protocol-tab", "[data-protocol-panel]", "protocolTab", "protocolPanel");
   }
   setupTabGroup(root, ".presentation-tab", "[data-presentation-panel]", "presentationTab", "presentationPanel");
 }

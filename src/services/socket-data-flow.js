@@ -19,6 +19,7 @@ export function getMudDataFlow({ moo, socket }) {
         const displayData = telnetIacProcessor ? telnetIacProcessor.filter(data) : data;
         if (!displayData.length) return;
         const batch = [];
+        const previousMcpStatus = mcp.status;
         const shortening = shortenEnabled && socket.shortenUrls;
         frame(decoder.write(displayData), (kind, value, overflow) => {
           if (kind === "identity") {
@@ -36,6 +37,7 @@ export function getMudDataFlow({ moo, socket }) {
           if (last?.kind === outputKind) last.value += value;
           else batch.push({ kind: outputKind, value });
         });
+        if (mcp.status !== previousMcpStatus) batch.push({ kind: "mcp-status", value: mcp.status });
         if (!batch.length) return;
 
         const publish = async () => {
@@ -43,6 +45,8 @@ export function getMudDataFlow({ moo, socket }) {
             if (!socket.isActive) return;
             if (kind === "editor") {
               socket.emit("mcp-editor", value);
+            } else if (kind === "mcp-status") {
+              socket.emit("mcp-status", value);
             } else if (kind === "shortenable" && socket.shortenUrls) {
               let output = value;
               try {
