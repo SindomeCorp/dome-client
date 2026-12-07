@@ -1,184 +1,55 @@
-<p align="center"><strong>Dome Client</strong> is a modern WebSocket-powered MUD client with a built-in IDE. Designed for MOOs, but it works for any MUD.</p>
+# Dome Client
+
+Dome Client lets you play MUDs in a browser and includes an IDE for editing MOO verbs and properties. The Node.js server uses Express and Socket.IO to bridge browser connections to games over TCP or TLS. Dome Client is the maintained successor to the legacy Dome Client.
+
 <p align="center">
   <img src="docs/images/client-connection.png" alt="Dome Client connected to the example Harbor MOO" width="80%" />
 </p>
-<br />
 
 [![Node.js](https://img.shields.io/badge/node-%3E%3D26-339933?logo=node.js&logoColor=white)](#requirements)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE.txt)
 
-Dome Client is the maintained successor to the [Legacy Dome Client](https://github.com/javaChilly/dome-client.js), with ongoing fixes, modernized dependencies, a developer IDE for editing MOO verbs & properties, and expanded documentation.
-
-It is a browser-based MUD client built with Node.js, Express, and Socket.io. It bridges browser WebSocket connections to traditional telnet-based MUD servers, so players can connect without installing anything.
+[Try it live](#try-it-live) · [Install locally](#installation) · [Deploy to production](#deployment) · [Contributing](#contributing)
 
 ## Try It Live
 
-Output reference and selection menus are configurable in **Options → Context Menus**. Use Basic for a global profile override and optional underlining, or Advanced to import/edit/reload JSON. Fallback automatically uses Player or the first available profile. Player offers selected-text Copy and channel-tag `@rewind`; GM and Programmer also offer reference actions and the existing saveable IDE Scratchpad. See [Context Menus](docs/CONTEXT-MENUS.md) for the feature overview and [Creating context-menu JSON](docs/CONTEXT-MENU-JSON.md) for a complete example and authoring guide.
-
-Sindome provides a hosted version of the client that can connect to any MUD. You are free to use this version to check out the features, or to connect to a game you like to play.
-
-[Sindome Public Client](https://pubclient.sindome.org)
-
-## Single-MUD Quick Start
-```bash
-git clone git@github.com:SindomeCorp/dome-client.git
-cd dome-client
-npm i
-cp .env-example-local .env
-npm start
-```
-Open in Browser: http://localhost:8080
-
-This mode uses your configured `MUD_HOST`/`MUD_PORT` as the fixed game to connect to.
-Set `MUD_TLS_ENABLED=true` only when that configured MUD endpoint supports TLS; the backend connection will use Node's normal certificate verification.
-
-## Multi-MUD Quick Start
-```bash
-git clone git@github.com:SindomeCorp/dome-client.git
-cd dome-client
-npm i
-cp .env-example-local .env
-```
-
-Set the following in `.env`:
-
-```env
-MULTI_MUD=true
-MUD_HOST=default-game-if-user-does-not-enter-one.com
-MUD_PORT=default-port
-# Optional: expose the per-connection TLS checkbox and honor transport_mode=tls links.
-MUD_TLS_ENABLED=false
-```
-
-Then start:
-
-```bash
-npm start
-```
-
-Open in Browser: http://localhost:8080
-
-In this mode, the splash page is host/port-first and users can connect to different games; successful connections are tracked in persisted multi-MUD metrics.
-Set `MUD_TLS_ENABLED=true` to expose an optional **Use TLS** connection choice for users. Plain TCP remains the default for each new host/port.
-
-**Quick links:** [Installation](#installation) · [Setup Guides](#setup-guides) · [Contributing](#contributing)
-
-## Requirements
-
-- Node.js 26+
-- npm
-- The local editor needs a modern browser. Its styling targets Chrome 111+, Firefox 128+, and Safari 16.4+.
-
-## Terminology
-
-`MUD` is the generic product and runtime term in Dome Client. `MOO` is retained for MOO-specific protocol behavior, editor language support, status-route compatibility such as `/moo/status/`, and legacy internal config object names. Environment variables, routes, data files, storage keys, and public docs links keep their existing names for compatibility.
+Open the [Sindome Public Client](https://pubclient.sindome.org) and enter the host and port of a publicly reachable MUD. Choose **Use TLS** if the game offers a TLS endpoint.
 
 ## Features
 
-- Browser-based MUD play over WebSocket with no installation.
-- Optional explicit TLS for backend MUD connections via `MUD_TLS_ENABLED`.
-- Two connection modes:
-  - Single-MUD mode (`MULTI_MUD=false`): fixed game from `MUD_HOST`/`MUD_PORT`.
-  - Multi-MUD mode (`MULTI_MUD=true`): user enters host/port to enter connect flow with persisted per-game metrics.
-- Terminal-accurate ANSI rendering with a stateful parser (including reset/inverse handling), full Xterm256 support, and TrueColor (`38;2`/`48;2`) foreground/background rendering in both live output and exported logs.
-- Configurable output context menus, ready for MOOs out of the box with Player, GM and Programmer profiles. JSON regex rules and command templates can adapt them to any game; see [Creating context-menu JSON](docs/CONTEXT-MENU-JSON.md). Enable or disable with `CONTEXT_MENUS_ENABLED` (default `true`).
-- HTTPS support.
-- Automatic URL linkification in output buffer.
-- [Inline media previews](docs/IMAGE-PREVIEWS.md) for image/video/YouTube links with expand/collapse toggles. Image detection checks HTTP(S) URL path extensions, including WebP and AVIF, while preserving query strings and fragments.
-- Host/IP enrichment for `[host=...]` tokens, with clickable IP/hostname lookup links.
-- Copy-friendly wrapping for `#obj` and `$ref`-style tokens in buffer output.
-- Regex-based client alerts with optional sound/window attention on match.
-- Connection safety UX: disconnect overlay with one-click reconnect, unload warning while connected, and graceful `@quit` on page exit.
-- Live health panel with hover/click detail view and rolling CPU/RAM/user charts (when status service is configured).
-- Input ergonomics: command history recall, long-input-friendly arrow behavior, and keyboard shortcuts (`Pause/Break`, `Home`, `Insert`, `Ctrl+R`).
-- Command history search overlay (`Ctrl+R`) with live filtering, de-duplicated exact matches, keyboard navigation, and one-key insert back into the input buffer.
-- Mobile-focused UX: plain-text keyboard hints for command entry (no autocorrect/caps), dedicated up/down history buttons, responsive input sizing, touch-friendly action toolbar, centered overlay dialogs, and guarded clear-buffer confirmation.
-- Rich client options: command hints, local echo, image preview, overlay transparency, buffer size, alert sound, font/theme choices, editor mode selection, separate input/output font sizing, configurable input text/background colors, and `Scroll Up to Pause` autoscroll behavior.
-- Client options Import/Export workflow: download all preferences as JSON, import recognized keys locally, validate ranges, normalize legacy values, and reset to defaults with explicit confirmation.
-- Session log export as HTML for preserving and sharing scrollback, with a client option to switch between default self-contained inline CSS and a lighter legacy linked stylesheet mode.
-- [Split output windows and efficient scrollback](docs/OUTPUT-WINDOWS.md): a resizable secondary window, grouped channel presets and optional custom regex, full-history Find, mouse selection across scrollback, and unified logs. Only nearby output is rendered, including in single-window sessions.
-- Mobile Friendly Text Wrap for maps, tables, and other preformatted output on games that negotiate the Dome nowrap package.
-- Built-in keyboard shortcuts for both client and IDE workflows.
-- Optional [URL-shortener integration](docs/URL-SHORTENER.md). `SHORTEN_DOMAIN` sets the public hostname; `SHORTEN_USE_HTTPS` defaults to `true`, or can be set to `false` for HTTP links. Backend shortener API requests remain HTTP.
-- Optional status-service integration.
-- Native bridge integration support (`window.DomeBridge` / `window.DomeNative`) for mobile wrappers, including queued startup event handling and native log-download routing when available.
-- Fully bundled client styling (local LESS/CSS and glyph assets), removing runtime dependency on external `dome.css` for consistent mobile/desktop rendering.
-- Optional multi-game landing mode (`MULTI_MUD`) with host/port-first connect flow and persisted per-game connection metrics.
+- Terminal output with ANSI styling, Xterm 256 colors, and true color. Links are clickable, and supported images and videos can be previewed inline. [Media preview guide](docs/IMAGE-PREVIEWS.md)
+- Split output with channel filters, independent pane settings, full-history Find, and HTML log export. Large scrollbacks render only the output near each pane's scroll position. [Output Windows guide](docs/OUTPUT-WINDOWS.md)
+- Right-click actions for selected output, channel tags, and supported MOO references. [Context Menus guide](docs/CONTEXT-MENUS.md)
+- A multi-tab MOO editor with syntax highlighting, optional diagnostics, scratchpads, and MCP editing. [IDE guide](docs/ide-editor.md)
+- Command history search with **Ctrl+R**, keyboard shortcuts, optional command hints, input controls for touch screens, configurable word alerts, and optional mobile WebView integration.
+- Per-browser preferences for fonts, colors, autoscroll, and scrollback size, with JSON import, export, and reset.
+- One-click reconnect and an optional game status panel. [Status Service guide](docs/STATUS-SERVICE.md)
 
 ## Output window configuration
 
-Choose **Split** to open a secondary pane. In **Options → Output Windows**, enable **Channels** to send new channel messages to the secondary pane while room descriptions and other game output stay in the main pane.
+Choose **Split** to open a secondary pane. In **Options → Output Windows**, enable **Channels** to route new channel messages to that pane while room descriptions and other output stay in the main pane. The default filter matches lines beginning with `[+]` or `[-]`.
 
 ![Dome Client with room output on the left and Harbor channel chat on the right](docs/images/split-output.png)
 
-Secondary output can also move into a browser pop-out using **Pop Out**, then
-return using **Redock** in either window. See the [Output Windows guide](docs/OUTPUT-WINDOWS.md#pop-out-output)
-for controls, shared history, popup permissions, and native-app limitations.
+Resize the split by dragging its divider. Each pane has its own appearance and pause control. Use **Pop Out** to open the secondary pane in a separate browser window and **Redock** to bring it back. [Split and pop-out controls](docs/OUTPUT-WINDOWS.md#open-and-configure-a-split)
 
-`CONTEXT_MENUS_ENABLED` defaults to `true`. Set it to `false` to disable reference/selection menus, underlining and their Options tab while preserving browser menus. At startup, if no registered JSON profile file can be loaded and validated with actions, the feature disables itself and logs an error. Fix the profile files and restart the client server to enable it again. Failed JSON reloads in an already-running session preserve the last valid rules. Browser-saved profiles cannot bypass an administrator disable.
+Operators can control split availability with `OUTPUT_WINDOWS_ENABLED` and custom filters with `OUTPUT_WINDOWS_CUSTOM_REGEX_ENABLED`. Both default to `true`. Set `OUTPUT_WINDOWS_PRESETS_PATH` to load a different filter catalog, such as the [Sindome presets](data/sindome-output-window-presets.json). [Operator configuration](docs/OUTPUT-WINDOWS.md#preferences-and-operator-configuration) · [Output performance](docs/OUTPUT-PERFORMANCE.md)
 
-`OUTPUT_WINDOWS_ENABLED` and `OUTPUT_WINDOWS_CUSTOM_REGEX_ENABLED` default to
-`true`. `OUTPUT_WINDOWS_PRESETS_PATH` defaults to
-`data/output-window-presets.json`; operators can supply a different preset file
-and restart the server. The default file contains a single Player filter named
-**Channels**, matching lines beginning with `[+]` (primary channel) or `[-]`
-(secondary channels). Examine
-[data/sindome-output-window-presets.json](data/sindome-output-window-presets.json)
-for an example of how a real game configures filters; set
-`OUTPUT_WINDOWS_PRESETS_PATH=data/sindome-output-window-presets.json` to use it.
-Disabling splits retains efficient scrollback rendering,
-Find, and copying. See [Output Windows](docs/OUTPUT-WINDOWS.md) for setup, JSON
-examples, saved preferences, logging, and limitations, and
-[Output Performance](docs/OUTPUT-PERFORMANCE.md) for replay results and commands.
+## Context Menus
 
-## Connection Modes
+Right-click selected text, a channel tag, or a supported MOO reference to see the actions available in your active profile. The **Player** profile offers Copy for selected text and `@rewind` for channel tags. **GM** and **Programmer** also offer reference actions and can open selected text in the IDE Scratchpad. The game enforces command permissions.
 
-### Single-MUD Mode (`MULTI_MUD=false`)
+In **Options → Context Menus**, use **Basic** to choose a profile manually or underline text with menu actions. The manual choice applies across connections in that browser. A game can select a profile automatically through MCP. Dome uses **Player**, or the first available profile, as its fallback. **Advanced** lets you import, edit, reload, and export the JSON configuration. [Context Menus guide](docs/CONTEXT-MENUS.md) · [JSON examples and authoring guide](docs/CONTEXT-MENU-JSON.md)
 
-- Intended for game-specific deployments where the client should always connect to one configured game.
-- Splash and metadata are game-name centric (`MUD_NAME` is shown in heading/copy).
-- Backend socket connections use `MUD_HOST` and `MUD_PORT` directly.
-- `MUD_TLS_ENABLED=true` makes every backend MUD connection use TLS; URL query parameters do not override this mode.
-
-### Multi-MUD Mode (`MULTI_MUD=true`)
-
-- Intended for hub/public client deployments where users choose host/port at connect time.
-- Splash switches to generic **Play Now** with a host/port connect form.
-- Client passes selected host/port to the backend per connection.
-- Multi-MUD connections only dial public IP addresses. Private, local and special-use addresses are blocked, including when a hostname resolves to one. This also applies to the configured fallback. Use single-MUD mode for an operator-configured private game and enforce your infrastructure's egress policy separately.
-- `MUD_HOST`/`MUD_PORT` still serve as fallback defaults for empty/invalid user input.
-- Missing or invalid selected ports, including values below `23`, fall back to `MUD_HOST`/`MUD_PORT`.
-- When `MUD_TLS_ENABLED=true`, the splash form shows a per-host **Use TLS** checkbox and direct URLs may include `transport_mode=tls`.
-- Direct `transport_mode=tls` URLs are honored only when both `MULTI_MUD=true` and `MUD_TLS_ENABLED=true`; otherwise they connect with plain TCP.
-- Successful connections are counted and persisted across restarts in `data/multi-mud-metrics.json`.
-- The connection stats list tracks TCP and TLS separately for the same host and port, and TLS rows link back with `transport_mode=tls`.
-
-Example direct multi-MUD TLS URL:
-
-```text
-/player-client/?gh=secure.example.org&gp=6697&transport_mode=tls
-```
-
-### Search engine crawling
-
-In both connection modes, `/robots.txt` asks all compliant crawlers to avoid `/player-client`, including URLs with a trailing slash or host, port, and TLS query parameters. Game links in the multi-MUD connection stats also use `rel="nofollow"`. The homepage and game-owner guide remain crawlable, and players retain one-click connections.
-
-After deployment, verify that `/robots.txt` returns HTTP 200 with plain-text crawl rules through both public HTTP and HTTPS entrypoints (following any redirects). Check that a reverse proxy or CDN does not override or serve an outdated file, then inspect representative player URLs in Google Search Console. Robots rules apply per host and protocol, and crawlers may cache them before picking up changes.
-
-Existing URLs may remain in Search Console as blocked by robots.txt; these rules do not guarantee removal from search results. They also do not prevent connections from bots that ignore the rules: loading the player page still starts a connection. See [Google's robots.txt documentation](https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec).
+For self-hosted installs, `CONTEXT_MENUS_ENABLED` defaults to `true`. Set it to `false` to use browser menus. Dome also falls back to browser menus when no registered profile is usable. [Hosting and profile configuration](docs/CONTEXT-MENUS.md#configuration)
 
 ## IDE Features
 
-- Built-in IDE editor for verb and property editing, including multi-tab editing workflows.
-- Object Browser and Property Browser panes for games that negotiate the Dome browser package.
-- Ctrl/Cmd-click code navigation in the IDE (`@edit` target jumps), with optional parent-chain lookup support.
-- IDE hover previews for verb and property references through the same MCP browser package.
-- Optional VMS note workflow for program saves (can append a commit-style note line after `@program` saves).
-- Optional MOO parser diagnostics for verb editors, with a deployment flag to block `@program` saves while parser errors are visible.
-- Scratch pad workflow (`@scratch` / `@edit me.scratch`) for temporary editing and recall.
-- Optional individual editor-window mode (non-IDE) with unsaved-change protection.
+The IDE uses [Ace](https://ace.c9.io/) with tabs, custom MOO highlighting, and optional Vim keybindings. It supports scratchpads, Ctrl/Cmd-click navigation, and optional MOO parser diagnostics. For legacy local editing, **Options → Local Editor** also offers separate editor windows. [IDE guide](docs/ide-editor.md)
 
-Optional IDE integrations can be disabled per deployment when the connected MOO does not support their command flows. See [docs/ide-editor.md](docs/ide-editor.md) for the related environment flags.
+Games that offer **MCP 2.1 and Simple Edit 1.0** can open verbs and text in the IDE. Drafts stay open across reconnects. The optional Sindome VMS companion adds save notes and confirmation that the game saved the verb. Games can also offer independent MCP packages for Object and Property Browsers, hover previews, automatic context-menu profiles, and Mobile Friendly Text Wrap.
+
+Open **Options → Protocols → MCP** to see what the current game advertises and which package versions Dome negotiated. Stock ToastCore provides MCP 2.1 and Simple Edit. [MOO setup](docs/MOO-SETUP.md#mcp-21-setup) · [MCP package contracts](docs/SDWC-OOB.md#supported-packages)
 
 ## Screenshots
 
@@ -198,128 +69,73 @@ Optional IDE integrations can be disabled per deployment when the connected MOO 
 
 ![Command History Search showing recent commands that match look](docs/images/command-history-search.png)
 
+## Requirements
+
+- A modern browser to play.
+- Node.js 26 or newer, npm, and Git to run the server from a checkout. The development version is pinned in [`.nvmrc`](.nvmrc).
+
 ## Installation
 
-1. Install system dependencies (Ubuntu example):
-   ```bash
-   sudo apt update
-   sudo apt install -y nodejs npm git supervisor
-   ```
-2. Clone the repository and install npm packages:
-   ```bash
-   git clone https://github.com/SindomeCorp/dome-client.git
-   cd dome-client
-   npm install
-   ```
-3. Copy `.env-example-local` (for local/dev) or `.env-example-production` (for production) to `.env` and adjust for your environment.
-   - For MOO-side integration, see [docs/MOO-SETUP.md](docs/MOO-SETUP.md)
-4. Start the development server:
-   ```bash
-   npm start
-   ```
-5. Connect in your browser to the NODE_SOCKET_URL defined in your .env. For example: http://localhost:8080
-
-### Supervisor Deployment
-
-The repository ships with [`supervisor.conf`](supervisor.conf) for managing the process via Supervisor on Ubuntu. Link it into Supervisor's configuration directory and reload:
+Clone the repository, install the locked dependencies, and copy the local configuration.
 
 ```bash
-sudo ln -s "$(pwd)/supervisor.conf" /etc/supervisor/conf.d/dome-client.conf
-sudo supervisorctl reread
-sudo supervisorctl update
+git clone https://github.com/SindomeCorp/dome-client.git
+cd dome-client
+npm ci
+cp .env-example-local .env
 ```
 
-After linking, manage the service with `sudo supervisorctl start dome-client`, `sudo supervisorctl restart dome-client`, etc. Adjust the repository path and Node binary in `supervisor.conf` for your installation. The binary must run Node.js 26 or newer.
+### Single-MUD Quick Start
 
-## Running without Supervisor
-
-Start the application:
+The local configuration connects to one game. Update `MUD_NAME`, `MUD_HOST`, and `MUD_PORT` in `.env` for your game. Set `MUD_TLS_ENABLED=true` if the configured game endpoint uses TLS.
 
 ```bash
-node src/server.js
+npm start
 ```
 
-To run it in the background:
+Open [http://localhost:8080](http://localhost:8080). Startup builds the browser assets, then starts the server.
 
-```bash
-sudo nohup node src/server.js &
+### Multi-MUD Quick Start
+
+Set `MULTI_MUD=true` in `.env`, run `npm start`, and open [http://localhost:8080](http://localhost:8080). Players choose the game host and port on the connection page. Set `MUD_TLS_ENABLED=true` to offer a per-game **Use TLS** checkbox. TCP is the default.
+
+## Connection Modes
+
+- **Single-MUD** uses the configured game host and port for every connection. When TLS is enabled, Dome verifies the game server's certificate. Use this mode for a private game hosted on your network.
+- **Multi-MUD** lets players choose a publicly reachable game. Private, local, and special-use addresses are blocked, including hostnames that resolve to them. If the chosen host or port is missing or invalid, Dome uses `MUD_HOST` and `MUD_PORT` as the fallback and applies the same public-address checks. Successful connections are counted in `data/multi-mud-metrics.json`, with TCP and TLS tracked separately.
+
+With multi-MUD and game TLS enabled, a direct connection link can include the host, port, and transport:
+
+```text
+/player-client/?gh=secure.example.org&gp=6697&transport_mode=tls
 ```
 
-On production systems, SSL certificates are typically readable only by root. Start the server with `sudo` so Node can access the key files.
+## Deployment
 
-## Project Structure
+Use [`.env-example-production`](.env-example-production) for hosted deployments. Configure the public Socket.IO URLs, session secret, HTTPS, and a process manager. The [Production Deployment guide](docs/PRODUCTION.md) covers direct HTTPS, reverse proxies, the included [Supervisor configuration](supervisor.conf), and release validation.
 
-The browser entrypoints and features live in `src/client/`, shared schemas in
-`src/shared/`, and the Express and Socket.IO runtime in `src/server.js` and
-`src/server/`. See the [architecture guide](docs/ARCHITECTURE.md) for ownership,
-initialization, worker boundaries, generated assets, and where to make changes.
-[View conventions](views/README.md) cover the EJS templates.
+Set `IP_BLOCKLIST_PATH` to a plain-text file with one exact IP address per line to block clients on HTTP and Socket.IO. The file is read at startup. Set `NODE_SOCKET_PROXIED=true` only behind a trusted reverse proxy. Dome uses the leftmost `X-Forwarded-For` address for block-list checks in that setup.
 
-## IP Block List
+The server publishes `/robots.txt` rules asking crawlers to skip player connection pages. Access to a game is governed by the client and game connection rules.
 
-Set `IP_BLOCKLIST_PATH` to a plain-text file to reject exact client IPs before serving web pages, static assets, or Socket.io connections. Leave it empty to disable blocking. The file is loaded when the web client starts, accepts one IP per line, and ignores blank lines or `#` comments. Invalid entries are logged and skipped.
+## Setup Guides
 
-When `NODE_SOCKET_PROXIED=true`, block-list checks use the left-most `X-Forwarded-For` address for both HTTP and Socket.io requests. Enable that only behind a trusted reverse proxy.
-
-## Editor
-
-The in-browser editor uses [Ace](https://ace.c9.io/) v1.45.2 with a custom MOO mode and optional Vim keybindings. Custom modules live under `src/client/features/editor/ace` and are bundled during the build. Run `npm start` or `npm run build` after editing these modules to regenerate client assets. See [docs/ace-notes.md](docs/ace-notes.md) for details.
-
-Games that offer MUD Client Protocol 2.1 and Simple Edit 1.0 can open verbs and
-text in the IDE. Check **Client Options → Protocols → MCP** for the current
-game's advertised packages and their negotiation status. See the
-[IDE guide](docs/ide-editor.md#mud-client-protocol-mcp-simple-edit) for the
-player workflow and [MOO Setup](docs/MOO-SETUP.md#mcp-21-setup) for ToastCore
-hooks and custom integrations.
-
-## Advanced Setup Guides
-
-### MOO Verbs for Local Editing
-
-Stock ToastCore includes MCP 2.1 and Simple Edit. The [MOO setup guide](docs/MOO-SETUP.md) covers that integration, optional Dome packages, and legacy editor commands.
-
-### Advanced Setup
-- [Creating and using context-menu JSON files](docs/CONTEXT-MENU-JSON.md)
-- [Production Deployment](docs/PRODUCTION.md)
-- [Autocomplete](docs/AUTOCOMPLETE.md)
-- [URL Shortener](docs/URL-SHORTENER.md)
-- [Website Auth](docs/WEBSITE-AUTH.md)
-- [Status Service](docs/STATUS-SERVICE.md)
-- [Health Endpoint](docs/HEALTH_ENDPOINT.md)
-
-## Dealing with port 80 and file permissions
-
-```bash
-sudo setcap 'cap_net_bind_service=+ep' $(which node)
-```
-
-## Linting
-
-```bash
-npm run lint
-```
-
-## Static Analysis
-
-```bash
-npm run deadcode
-npm run deadcode:deps
-npm run deadcode:exports
-npm run deadcode:files
-```
-
-Dead-code analysis uses Knip and is configured to scan source, tests, templates, and tooling while ignoring generated assets under `public/`.
-
-## Testing
-
-See the dedicated testing guide: [docs/TESTING.md](docs/TESTING.md).
+- [MOO integration and ToastCore setup](docs/MOO-SETUP.md)
+- [Command hints and autocomplete](docs/AUTOCOMPLETE.md)
+- [Website authentication](docs/WEBSITE-AUTH.md)
+- [Status service](docs/STATUS-SERVICE.md) and [health endpoint](docs/HEALTH_ENDPOINT.md)
+- [URL shortening](docs/URL-SHORTENER.md)
 
 ## Contributing
 
-Run `npm run lint` and `npm test` before committing. Coverage must remain at or above 80%.
+Start with the [architecture guide](docs/ARCHITECTURE.md) for the server, browser code, workers, and generated assets. See [View conventions](views/README.md) for EJS templates and [Ace integration notes](docs/ace-notes.md) for editor modules.
 
-## Development baseline
+Run the following checks from the repository root before committing. Coverage must remain at or above 80%.
 
-Use Node.js 26 for development and test tools. The pinned version is in
-[`.nvmrc`](.nvmrc). The [testing guide](docs/TESTING.md) documents the same Node
-version in the browser, coverage, and mutation test runner.
+```bash
+npm run lint
+npm test
+npm run coverage
+```
+
+Use `npm run build` to rebuild browser assets without starting the server and `npm run deadcode` to check for unused code. The [Testing Guide](docs/TESTING.md) covers focused tests, real-browser checks, and the development environment.
