@@ -36,7 +36,7 @@ function createSession(shortenUrls) {
     events,
     statuses,
     upstream,
-    input: value => socket.emit("input", value),
+    input: (value, result) => socket.emit("input", value, result),
     receive: data => forwardMudData({
       data: Buffer.from(data), moo: upstream, socket, logger,
       shortenEnabled: Boolean(shortenUrls), shortenUrls, getUserIdentity: () => "fixture"
@@ -149,6 +149,25 @@ test("converts all browser requests and reassembles correlated multiline replies
     assert.match(session.events.at(-1)[1], new RegExp(`%%${kind}%%`));
     assert.ok(session.events.at(-1)[1].endsWith("tail\"}\r\n"));
   }
+});
+
+test("browser failures reach the originating request even before a multiline reply finishes", async () => {
+  const session = createSession();
+  const replies = [];
+  const ask = () => session.input("#$# SDWC%%VERBS%%#12", value => replies.push(value));
+  ask();
+  assert.deepEqual(replies, ["Browser request unavailable."]);
+  const key = await negotiate(session, { end: false });
+  await session.receive(`#$#mcp-negotiate-can ${key} package: ${BROWSER} min-version: 1.0 max-version: 1.0\r\n#$#mcp-negotiate-end ${key}\r\n`);
+  for (const message of ["Object or member unavailable.", "Browser response is too large."]) {
+    ask();
+    const request = / request: (\w+)/.exec(session.writes.at(-1))[1];
+    await session.receive(`#$#${BROWSER}-reply ${key} request: ${request} json*: "" _data-tag: check\r\n#$#* check json: ${JSON.stringify({ error: message })}\r\n#$#: check\r\n`);
+    assert.equal(replies.at(-1), message);
+  }
+  ask();
+  session.upstream.emit("end");
+  assert.equal(replies.at(-1), "Game disconnected.");
 });
 
 test("waits for a correlated pilot result and leaves Simple Edit's schema unchanged", async () => {

@@ -3,6 +3,7 @@ import { setupAutoCompleteFeature } from "./autocomplete.js";
 export function createSocketOutputEventHandler({
   client,
   logger,
+  origin = globalThis.window?.location?.origin,
   renderer,
   setupAutoComplete = setupAutoCompleteFeature
 }) {
@@ -20,8 +21,8 @@ export function createSocketOutputEventHandler({
   };
 
   const postIdeMessage = (message) => {
-    if (client.ideWindow && !client.ideWindow.closed) {
-      client.ideWindow.postMessage(message, "*");
+    if (origin && client.ideWindow && !client.ideWindow.closed) {
+      client.ideWindow.postMessage(message, origin);
       return true;
     }
     return false;

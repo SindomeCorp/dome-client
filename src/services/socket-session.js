@@ -88,7 +88,7 @@ export function bindSocketSession({
     mcp.renewEdit(id, ticket, result => acknowledge(socket.isActive ? result : "unavailable"));
   });
 
-  socket.on("input", async function(command) {
+  socket.on("input", async function(command, reply) {
     if (!socket.isActive) return;
     if (command == null) {
       socket.emit("error", new Error("no input"));
@@ -98,8 +98,11 @@ export function bindSocketSession({
     try {
       const quitting = /^@quit(\r\n)?$/.test(command);
       if (quitting) moo.socketQuit = true;
-      const wireCommand = mcp.quoteInput(command);
-      if (wireCommand === null) return;
+      const wireCommand = mcp.quoteInput(command, typeof reply === "function" ? reply : undefined);
+      if (wireCommand === null) {
+        if (typeof reply === "function") reply("Browser request unavailable.");
+        return;
+      }
       await writeAsync(wireCommand + "\r\n");
       if (!socket.isActive) return;
       if (quitting) {

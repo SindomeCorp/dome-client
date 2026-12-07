@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { CONTEXT_PROFILE_PACKAGE as CONTEXT_PROFILE, NOWRAP_PACKAGE as NOWRAP } from "../shared/dome-mcp-packages.js";
 
 const SIMPLE_EDIT = "dns-org-mud-moo-simpleedit";
 const VERB_EDIT = "dns-org-sindome-verbedit";
-const CONTEXT_PROFILE = "dns-org-dome-client-context-profile";
-const NOWRAP = "dns-org-dome-client-nowrap";
 const BROWSER = "dns-org-dome-client-verb-prop-browser";
 const BROWSER_REQUEST = /^#\$# SDWC%%(VERBS|PROPS|VERB-OVERLAY|PROP-OVERLAY)%%([^%\r\n]+)(?:%%([^\r\n]+))?$/;
 const PROFILE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -188,6 +187,7 @@ export function createMudMcp({ write }) {
     edit.count++;
     if (overflow || INVALID_TEXT.test(value) || edit.bytes > MAX_DOCUMENT_BYTES || edit.count > MAX_DOCUMENT_LINES) {
       pending.delete(tag);
+      edit.browser?.browserResult?.("Browser response exceeds the supported limits.");
     } else if (fieldName === (edit.browser ? "json" : "content")) {
       if (edit.type === "string" && edit.lines.length) pending.delete(tag);
       else edit.lines.push(value);
@@ -201,9 +201,13 @@ export function createMudMcp({ write }) {
     pending.delete(tag);
     if (edit.browser) {
       try {
-        const payload = JSON.stringify(JSON.parse(edit.lines.join("")));
-        return { control: `#$# SDWC%%${edit.browser}%%${payload}\r\n` };
+        const data = JSON.parse(edit.lines.join(""));
+        edit.browser.browserResult?.(typeof data?.error === "string" ? data.error : null);
+        if (data?.error) return;
+        const payload = JSON.stringify(data);
+        return { control: `#$# SDWC%%${edit.browser.kind}%%${payload}\r\n` };
       } catch {
+        edit.browser.browserResult?.("Unreadable browser reply.");
         return;
       }
     }
@@ -342,7 +346,7 @@ export function createMudMcp({ write }) {
       }
     },
 
-    quoteInput(command) {
+    quoteInput(command, browserResult) {
       if (command.startsWith("#$# SDWC%%")) {
         const match = BROWSER_REQUEST.exec(command);
         if (!match || !packageReady(BROWSER)) return null;
@@ -350,8 +354,12 @@ export function createMudMcp({ write }) {
         const overlay = kind.endsWith("-OVERLAY");
         if (!validMetadata(object) || overlay !== Boolean(member) || (member && !validMetadata(member))) return null;
         const request = nonce();
-        if (browserRequests.size >= MAX_EDITS) browserRequests.delete(browserRequests.keys().next().value);
-        browserRequests.set(request, kind);
+        if (browserRequests.size >= MAX_EDITS) {
+          const oldest = browserRequests.keys().next().value;
+          browserRequests.get(oldest).browserResult?.("Browser request expired.");
+          browserRequests.delete(oldest);
+        }
+        browserRequests.set(request, { kind, browserResult });
         return `#$#${BROWSER}-${kind.toLowerCase()} ${key} request: ${request} object: ${quote(object)}` +
           (member ? ` member: ${quote(member)}` : "");
       }
@@ -400,6 +408,8 @@ export function createMudMcp({ write }) {
       negotiatedEdit = false;
       negotiatedVerbEdit = false;
       status = null;
+      for (const edit of pending.values()) edit.browser?.browserResult?.("Game disconnected.");
+      for (const request of browserRequests.values()) request.browserResult?.("Game disconnected.");
       pending.clear();
       browserRequests.clear();
       edits.clear();

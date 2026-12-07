@@ -91,7 +91,7 @@ export function useIdeSaveFlow({
       saveMcpEdit(editId, content, vmsNoteLine, (result, ticket) => {
         sendingMcp.current.delete(editId);
         report(MCP_SAVE_STATUS[result] ?? MCP_SAVE_STATUS.unconfirmed, result === "saved" || result === "saved-warning", ticket);
-      }, tab.mcpEdit.ticket);
+      }, tab.mcpEdit.ticket, tab.mcpEdit.game);
       return true;
     }
     return saveTab({

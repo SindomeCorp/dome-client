@@ -44,6 +44,7 @@ export function useAceEditors({
   wordWrap
 }) {
   const editors = useRef({});
+  const editReferences = useRef({});
   const diagnostics = useRef({});
   const parserAnnotations = useRef({});
   const blockedSaveMarkers = useRef({});
@@ -83,8 +84,16 @@ export function useAceEditors({
     });
   }, [wordWrap]);
 
-  const setEditorRef = (id, node, content, command, commandTarget = "", contextScratch = false, mcpType) => {
-    if (!node || editors.current[id]) return;
+  const setEditorRef = (id, node, content, command, commandTarget = "", contextScratch = false, mcpType, editId) => {
+    if (!node) return;
+    const existing = editors.current[id];
+    if (existing) {
+      if (editId && editReferences.current[id] !== editId) {
+        editReferences.current[id] = editId;
+        if (existing.getValue() !== content) existing.setValue(content, -1);
+      }
+      return;
+    }
     if (typeof ace?.edit !== "function") return;
 
     const ed = ace.edit(node);
@@ -196,10 +205,16 @@ export function useAceEditors({
       const overlayCommand = parsed.kind === "verb"
         ? formatVerbOverlayCommand(parsed.objectId, parsed.itemName)
         : formatPropertyOverlayCommand(parsed.objectId, parsed.itemName);
-      emitInput(overlayCommand);
+      emitInput(overlayCommand, error => {
+        if (!error || pendingOverlayKey.current !== `${parsed.kind}:${key}`) return;
+        pendingOverlayKey.current = "";
+        onHoverOverlay(previous => previous?.tabId === id && previous.objectId === parsed.objectId && previous.itemName === parsed.itemName
+          ? { ...previous, loading: false, payload: { value: error } } : previous);
+      });
     });
     node.addEventListener("mouseleave", clearHover);
     ed.on("destroy", () => node.removeEventListener("mouseleave", clearHover));
+    editReferences.current[id] = editId;
     editors.current[id] = ed;
   };
 
@@ -209,6 +224,7 @@ export function useAceEditors({
     delete parserAnnotations.current[id];
     clearBlockedSaveMarker(blockedSaveMarkers, id, editors.current[id]);
     editors.current[id]?.destroy();
+    delete editReferences.current[id];
     delete editors.current[id];
   };
 

@@ -5,15 +5,17 @@ import {
   formatVerbListCommand
 } from "./protocol.js";
 
-export function useIdeBrowserCommands({ dispatchIde, emitInput }) {
+export function useIdeBrowserCommands({ dispatchIde, emitInput, setBrowserMessage }) {
   const onLoadVerbs = (objectId) => {
     dispatchIde({ type: "loadObjectVerbs", objectId });
-    emitInput(formatVerbListCommand(objectId));
+    setBrowserMessage("");
+    emitInput(formatVerbListCommand(objectId), error => { if (error) setBrowserMessage(objectId + ": " + error); });
   };
 
   const onLoadProps = (objectId) => {
     dispatchIde({ type: "loadObjectProperties", objectId });
-    emitInput(formatPropertyListCommand(objectId));
+    setBrowserMessage("");
+    emitInput(formatPropertyListCommand(objectId), error => { if (error) setBrowserMessage(objectId + ": " + error); });
   };
 
   const onEditVerb = (objectId, rawVerbName) => {

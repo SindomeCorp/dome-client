@@ -128,11 +128,11 @@ function openEditableTab(state, action) {
     if (!mcpEdit?.target || !existing.mcpEdit?.target) {
       return { ...state, active: existing.id };
     }
-    // Keep the Ace buffer and its undo history. The game offered a new save handle.
-    const dirty = existing.content !== savedContent;
+    const content = existing.dirty ? existing.content : savedContent;
+    const dirty = content !== savedContent;
     const mcpSourceChanged = dirty && (existing.mcpSourceChanged || existing.savedContent !== savedContent);
     const refreshed = {
-      ...existing, mcpEdit, savedContent, dirty, mcpSourceChanged,
+      ...existing, mcpEdit, content, savedContent, dirty, mcpSourceChanged,
       mcpSaveStatus: mcpSourceChanged ? "The game's copy changed. Review your draft before saving." : ""
     };
     return {

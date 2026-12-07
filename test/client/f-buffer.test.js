@@ -203,7 +203,7 @@ test("parseSocketData parses SDWC VERBS payload and forwards it to IDE", async (
       type: "ide-object-verbs",
       payload: ["#18657", [["#18657", "rd", "@matrix", [["any", "any", "any"]]]]]
     },
-    "*"
+    globalThis.window.location.origin
   ]);
   assert.equal(client.buffer.innerHTML, "");
 });
@@ -222,7 +222,7 @@ test("parseSocketData parses SDWC PROPS payload and forwards it to IDE", async (
       type: "ide-object-props",
       payload: { id: "#18657", name: "foo" }
     },
-    "*"
+    globalThis.window.location.origin
   ]);
   assert.equal(client.buffer.innerHTML, "");
 });
@@ -243,7 +243,7 @@ test("parseSocketData parses SDWC VERB-OVERLAY payload and forwards it to IDE", 
       verbName: "@matrix",
       payload: { object: "#18657", verb: "@matrix", value: "x" }
     },
-    "*"
+    globalThis.window.location.origin
   ]);
   assert.equal(client.buffer.innerHTML, "");
 });
@@ -264,7 +264,7 @@ test("parseSocketData parses SDWC PROP-OVERLAY payload and forwards it to IDE", 
       propertyName: "name",
       payload: { object: "#18657", property: "name", value: "Slither" }
     },
-    "*"
+    globalThis.window.location.origin
   ]);
   assert.equal(client.buffer.innerHTML, "");
 });

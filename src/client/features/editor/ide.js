@@ -84,7 +84,7 @@ export function setupIdeLauncher({
               ideWindow.postMessage({ type: "ide-check-ready" }, win.location.origin);
             }
           } else {
-            ideWindow.postMessage({ type: "ide-open-tab", editor }, "*");
+            ideWindow.postMessage({ type: "ide-open-tab", editor }, win.location.origin);
           }
           ideWindow.focus();
           client.ideWindow = ideWindow;
@@ -139,7 +139,7 @@ export function setupIdeLauncher({
       else client.buffer?.append(message + "\n");
       return;
     }
-    if (!(event.data && event.data.type === "ide-ready" && event.source === ideWindow)) {
+    if (!(event.data && event.data.type === "ide-ready" && event.source === ideWindow && event.origin === win.location.origin)) {
       return;
     }
     try {
@@ -154,7 +154,7 @@ export function setupIdeLauncher({
       } catch {}
     }
     if (ideWindow.initialEditor) {
-      ideWindow.postMessage({ type: "ide-open-tab", editor: ideWindow.initialEditor }, "*");
+      ideWindow.postMessage({ type: "ide-open-tab", editor: ideWindow.initialEditor }, win.location.origin);
       delete ideWindow.initialEditor;
     }
     readyWindow = ideWindow;

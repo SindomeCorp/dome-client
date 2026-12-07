@@ -6,6 +6,7 @@ export function useIdeMessages({
   applyObjectVerbsPayload,
   handlePropOverlayPayload,
   handleVerbOverlayPayload,
+  refreshBrowserSupport,
   setEditorFont
 }) {
   const handlers = useRef({
@@ -14,6 +15,7 @@ export function useIdeMessages({
     applyObjectVerbsPayload,
     handlePropOverlayPayload,
     handleVerbOverlayPayload,
+    refreshBrowserSupport,
     setEditorFont
   });
 
@@ -24,23 +26,23 @@ export function useIdeMessages({
       applyObjectVerbsPayload,
       handlePropOverlayPayload,
       handleVerbOverlayPayload,
+      refreshBrowserSupport,
       setEditorFont
     };
   });
 
   useEffect(() => {
     const handler = (e) => {
+      if (!window.opener || e.source !== window.opener || e.origin !== window.location.origin) return;
       const current = handlers.current;
       const message = getMessageData(e);
       if (!message) return;
-      if (message.type === "ide-check-ready") {
-        if (window.opener && e.source === window.opener && e.origin === window.location.origin) {
-          window.opener.postMessage({ type: "ide-ready" }, e.origin);
-        }
+      if (message.type === "ide-browser-support") {
+        current.refreshBrowserSupport();
+      } else if (message.type === "ide-check-ready") {
+        window.opener.postMessage({ type: "ide-ready" }, e.origin);
       } else if (message.type === "ide-open-tab") {
         if (message.editor && typeof message.editor === "object") {
-          if ((message.editor.contextScratch === true || message.editor.mcpEdit) &&
-            (!window.opener || e.source !== window.opener || e.origin !== window.location.origin)) return;
           current.addTab(message.editor);
         }
       } else if (message.type === "ide-object-verbs") {
@@ -59,7 +61,7 @@ export function useIdeMessages({
     };
     window.addEventListener("message", handler);
     if (typeof window.opener?.postMessage === "function") {
-      window.opener.postMessage({ type: "ide-ready" }, "*");
+      window.opener.postMessage({ type: "ide-ready" }, window.location.origin);
     }
     return () => window.removeEventListener("message", handler);
   }, []);

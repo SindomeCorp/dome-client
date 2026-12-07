@@ -21,7 +21,7 @@ const areas = {
   "protocol": {
     mutate: [
       "src/controllers/telnet-iac.js", "src/services/{mud-connection,mud-mcp,mud-output-framing,public-mud-address,socket-*,telnet-iac-processor}.js",
-      "src/client/features/terminal/{socket-lifecycle,socket-output-protocol}.js"
+      "src/client/features/terminal/{socket-lifecycle,socket-output-protocol}.js", "src/shared/dome-mcp-packages.js"
     ],
     tests: [
       "test/services/mud-connection.test.js", "test/services/mud-mcp.test.js", "test/services/public-mud-address.test.js",

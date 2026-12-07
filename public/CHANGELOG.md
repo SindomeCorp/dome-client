@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-07
+
+### Fixed
+- Keep IDE saves and reconnects tied to the game that opened the document.
+- Refresh clean tabs when a verb changes while preserving unsaved drafts.
+- Restrict IDE messages to the game window and report unavailable browser data.
+
 ## 2026-12-04
 
 ### Added
@@ -10,6 +17,9 @@ All notable changes to this project will be documented in this file.
 - View MCP versions, packages advertised by the game, and their negotiation status under Client Options → Protocols.
 - Support optional MCP packages for game-selected context menus and unwrapped terminal output.
 - Negotiate IDE verb and property browsing over MCP.
+
+### Changed
+- Enable Mobile Friendly Text Wrap only on games that negotiate it, and show whether the game can select a context menu profile automatically.
 
 ### Fixed
 - Reopening a verb after reconnecting refreshes the IDE tab's save reference and preserves unsaved changes.

@@ -199,6 +199,61 @@ test("Options shows live MCP packages and clears them when the connection change
   }
 });
 
+test("Options updates wrap and automatic context profile support for the active connection", async () => {
+  const overlay = await ejs.renderFile("views/partials/client-options-overlay.ejs", {
+    clientOptionGroups: CLIENT_OPTION_GROUPS,
+    contextMenus: { enabled: true },
+    outputWindows: { enabled: false },
+    shortenEnabled: false
+  });
+  const doc = new JSDOM(overlay).window.document;
+  const client = createClientState();
+  client.disconnectView = dome.disconnectView;
+  const connect = () => {
+    const socket = new EventEmitter();
+    socket.disconnect = () => {};
+    setupSocket({ client, doc, ioClient: () => socket, sleepFn: async () => {} });
+    socket.emit("connected");
+    return socket;
+  };
+  const wrapButtons = [...doc.querySelectorAll("#sdwcnowrap-option button")];
+  const wrapHelp = doc.querySelector("#nowrap-game-support");
+  const contextHelp = doc.querySelector("#context-menu-game-support");
+  const chooseProfile = doc.querySelector("#context-menu-override");
+  const wrapDisabled = () => wrapButtons.map(button => button.disabled);
+  const first = connect();
+  assert.deepEqual(wrapDisabled(), [true, true]);
+  assert.match(wrapHelp.textContent, /support not detected/);
+  assert.equal(chooseProfile.disabled, false);
+
+  const nowrap = { name: "dns-org-dome-client-nowrap", minVersion: "1.0", maxVersion: "1.0", negotiatedVersion: "1.0" };
+  const context = { ...nowrap, name: "dns-org-dome-client-context-profile" };
+  const status = { minVersion: "2.1", maxVersion: "2.1", negotiatedVersion: "2.1", complete: false, packages: [nowrap] };
+  first.emit("mcp-status", status);
+  assert.deepEqual(wrapDisabled(), [true, true]);
+  assert.match(wrapHelp.textContent, /Checking game support/);
+
+  first.emit("mcp-status", { ...status, complete: true });
+  assert.deepEqual(wrapDisabled(), [false, false]);
+  assert.equal(wrapHelp.textContent, "");
+  assert.match(contextHelp.textContent, /does not support automatic profile selection/);
+  assert.equal(chooseProfile.disabled, false);
+
+  first.emit("disconnect");
+  assert.deepEqual(wrapDisabled(), [true, true]);
+  assert.match(contextHelp.textContent, /has not been detected/);
+
+  const second = connect();
+  second.emit("mcp-status", {
+    ...status, complete: true, packages: [{ ...nowrap, minVersion: "2.0", maxVersion: "2.0", negotiatedVersion: null }, context]
+  });
+  first.emit("mcp-status", { ...status, complete: true });
+  assert.deepEqual(wrapDisabled(), [true, true]);
+  assert.match(wrapHelp.textContent, /Not supported by this game/);
+  assert.match(contextHelp.textContent, /can select a context menu profile automatically/);
+  doc.defaultView.close();
+});
+
 test("blocked multi-MUD destinations appear in output without a status service", () => {
   const buffer = window.document.createElement("div");
   const messages = [];

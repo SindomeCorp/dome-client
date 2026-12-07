@@ -146,7 +146,7 @@ test("openIDE reuses existing window after beforeunload", async (t) => {
   win.onunload && win.onunload();
 
   // IDE signals readiness and initial tab should open
-  window.dispatchEvent(new window.MessageEvent("message", { data: { type: "ide-ready" }, source: win }));
+  window.dispatchEvent(new window.MessageEvent("message", { data: { type: "ide-ready" }, source: win, origin: window.location.origin }));
   assert.equal(win.messages.length, 1);
   assert.equal(win.messages[0].msg.editor.editorName, "one");
   assert.equal(win.uploadSocket, fakeSocket);

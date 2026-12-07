@@ -2,8 +2,11 @@
   <span class="option-label<% if (option.labelClass) { %> <%= option.labelClass %><% } %>"><%= option.label %><% if (option.tooltip) { %> <i class="glyphicon glyphicon-question-sign" title="<%= option.tooltip %>"></i><% } %></span>
   <% if (option.control === "toggle") { %>
   <div class="option-choices pull-right">
-    <button class="btn enabled-state" data-val="true"<% if (option.enabledTitle) { %> title="<%= option.enabledTitle %>"<% } %>>Yes</button>
-    <button class="btn disabled-state" data-val="false"<% if (option.disabledTitle) { %> title="<%= option.disabledTitle %>"<% } %>>No</button>
+    <button class="btn enabled-state" data-val="true"<% if (option.key === "sdwcnowrap") { %> disabled aria-describedby="nowrap-game-support"<% } %><% if (option.enabledTitle) { %> title="<%= option.enabledTitle %>"<% } %>>Yes</button>
+    <button class="btn disabled-state" data-val="false"<% if (option.key === "sdwcnowrap") { %> disabled aria-describedby="nowrap-game-support"<% } %><% if (option.disabledTitle) { %> title="<%= option.disabledTitle %>"<% } %>>No</button>
+    <% if (option.key === "sdwcnowrap") { %>
+    <div id="nowrap-game-support" role="status">Game support not detected.</div>
+    <% } %>
   </div>
   <% } else if (option.control === "select") { %>
   <select name="<%= option.inputName %>">

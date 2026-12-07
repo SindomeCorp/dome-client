@@ -157,7 +157,7 @@ test("useIdeMessages routes IDE postMessage events and announces readiness", asy
   await act(async () => {
     root.render(React.createElement(MessageHarness));
   });
-  assert.deepEqual(calls.shift(), ["ready", { type: "ide-ready" }, "*"]);
+  assert.deepEqual(calls.shift(), ["ready", { type: "ide-ready" }, window.location.origin]);
 
   for (const origin of ["http://untrusted.example", window.location.origin]) {
     window.dispatchEvent(new window.MessageEvent("message", {
@@ -166,24 +166,31 @@ test("useIdeMessages routes IDE postMessage events and announces readiness", asy
   }
   assert.deepEqual(calls.splice(0), [["ready", { type: "ide-ready" }, window.location.origin]]);
 
+  for (const [source, origin] of [[window, window.location.origin], [window.opener, "https://elsewhere.invalid"]]) {
+    window.dispatchEvent(new window.MessageEvent("message", {
+      source, origin, data: { type: "ide-object-props", payload: ["#1", []] }
+    }));
+  }
+  assert.deepEqual(calls, []);
+
   await act(async () => {
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-open-tab", editor: { editorName: "Look" } }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-open-tab", editor: { editorName: "Look" } }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-object-verbs", payload: ["#1", []] }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-object-verbs", payload: ["#1", []] }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-object-props", payload: ["#1", []] }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-object-props", payload: ["#1", []] }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-verb-overlay", objectId: "#1", verbName: "look" }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-verb-overlay", objectId: "#1", verbName: "look" }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-prop-overlay", objectId: "#1", propertyName: "name" }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-prop-overlay", objectId: "#1", propertyName: "name" }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-set-font", font: "large" }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-set-font", font: "large" }
     }));
   });
 
@@ -238,16 +245,16 @@ test("useIdeMessages ignores malformed messages and unavailable opener postMessa
     window.dispatchEvent(new window.MessageEvent("message", { data: [] }));
     window.dispatchEvent(new window.MessageEvent("message", { data: { type: 7 } }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-open-tab", editor: null }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-open-tab", editor: null }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-open-tab", editor: "invalid" }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-open-tab", editor: "invalid" }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-set-font", font: 12 }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-set-font", font: 12 }
     }));
     window.dispatchEvent(new window.MessageEvent("message", {
-      data: { type: "ide-set-font", font: "standard" }
+      source: window.opener, origin: window.location.origin, data: { type: "ide-set-font", font: "standard" }
     }));
   });
 
@@ -281,7 +288,7 @@ test("IDE scratchpad messages require the current same-origin opener", async (t)
   }
 
   await act(async () => root.render(React.createElement(ScratchpadHarness)));
-  assert.deepEqual(status.mock.calls[0].arguments, [{ type: "ide-ready" }, "*"]);
+  assert.deepEqual(status.mock.calls[0].arguments, [{ type: "ide-ready" }, window.location.origin]);
 
   const editor = { contextScratch: true, buffer: "Selected output" };
   const send = (source, origin) => {
@@ -327,7 +334,7 @@ test("IDE messages use the latest handlers and are ignored after unmount", async
     return null;
   }
 
-  const send = (data) => window.dispatchEvent(new window.MessageEvent("message", { data }));
+  const send = (data) => window.dispatchEvent(new window.MessageEvent("message", { source: window.opener, origin: window.location.origin, data }));
   await act(async () => root.render(React.createElement(FontHarness, { setEditorFont: original })));
   send({ type: "set-editor-font", font: "small" });
 
@@ -615,6 +622,7 @@ test("useIdeBrowserCommands dispatches browser state and emits protocol commands
   function BrowserCommandHarness() {
     commands = useIdeBrowserCommands({
       dispatchIde: (action) => dispatches.push(action),
+      setBrowserMessage: () => {},
       emitInput: (message) => messages.push(message)
     });
     return React.createElement("span", null, "ready");

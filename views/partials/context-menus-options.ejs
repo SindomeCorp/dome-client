@@ -5,8 +5,9 @@
 <p id="context-menu-active" role="status">Active Profile: Player (Fallback)</p>
 <p>Right click on text to show a context menu with options. Use Shift+F10 on a focused output row for keyboard access. Shift-right-click keeps the browser menu.</p>
 <div id="context-menu-panel-basic" role="tabpanel" aria-labelledby="context-menu-tab-basic" data-context-panel="basic">
-  <label class="context-option"><input id="context-menu-override" type="checkbox" /> Override server context menu selection</label>
-  <label class="context-option">Override profile <select id="context-menu-profile" disabled aria-describedby="context-menu-permissions"></select></label>
+  <p id="context-menu-game-support" role="status">Automatic profile selection has not been detected for this game.</p>
+  <label class="context-option"><input id="context-menu-override" type="checkbox" aria-describedby="context-menu-game-support" /> Choose a profile manually</label>
+  <label class="context-option">Profile <select id="context-menu-profile" disabled aria-describedby="context-menu-permissions"></select></label>
   <label class="context-option"><input id="context-menu-underline" type="checkbox" disabled /> Underline right-clickable text</label>
   <p id="context-menu-underline-help" class="hide">Underlining is not supported in this browser.</p>
   <p id="context-menu-permissions">These choices apply across all connections. The game always enforces command permissions.</p>

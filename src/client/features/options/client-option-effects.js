@@ -44,7 +44,7 @@ export function createClientOptionEffects({
       Object.values(client.spawned || {}).forEach((w) => {
         w.postMessage({ type: "set-editor-font", font: value }, "*");
       });
-      client.ideWindow?.postMessage({ type: "ide-set-font", font: value }, "*");
+      client.ideWindow?.postMessage({ type: "ide-set-font", font: value }, win.location.origin);
     },
     colorSet(value, previousValue) {
       client.buffer?.classList.remove("colorset-" + previousValue);
