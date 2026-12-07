@@ -74,23 +74,21 @@ or reopen from the game to verify the stored version. A disconnect leaves
 the tab and draft open. Reopen the document in the new session and copy any
 changes you want to send again.
 
-The client supports Simple Edit 1.0 and package negotiation with both 1.0
-and 2.0 peers. The client accepts up to 8 concurrent incoming documents,
-8,192 lines and 256 KiB per document, including line separators, and 16 KiB
-per wire line. Save handles are kept for the 64 most recent edits on the
-connection. Legacy local editing, SDWC commands and VMS saves use their
-existing workflows.
+The client uses MCP 2.1, package negotiation 1.0–2.0, and Simple Edit 1.0.
+It accepts up to 8 concurrent incoming documents, 8,192 lines and 256 KiB
+per document including line separators, and 16 KiB per wire line. It keeps
+save handles for the 64 most recent edits on the connection. [MOO Setup](MOO-SETUP.md#mcp-21-setup) · [Simple Edit contract](SDWC-OOB.md#simple-edit)
 
 [MCP 2.1 specification](https://www.moo.mud.org/mcp2/mcp2.html) ·
 [Simple Edit specification](https://www.moo.mud.org/mcp/simpleedit.html)
 
 ### Sindome VMS saves
 
-Anaconda DEV offers MCP verb editing to authorized programmers and wizards.
-Reconnect to negotiate MCP, then use `@edit` as usual. With the Sindome VMS
-companion (`dns-org-sindome-verbedit` 1.0), the IDE prompts for the VMS note
-when you save. Standard Simple Edit clients receive the prompt in the game.
-Clients that do not negotiate Simple Edit use the legacy editor workflow.
+On a MOO that negotiates the Sindome VMS companion
+(`dns-org-sindome-verbedit` 1.0), use the game's normal edit command, such as
+`@edit #123:look`. The IDE prompts for the required VMS note when you save.
+The MOO can keep its in-game VMS prompt for standard Simple Edit clients
+and offer legacy local editing to clients without Simple Edit.
 
 The companion sends the exact verb target and VMS requirement ahead of
 Simple Edit content. On Save the client sends the VMS note and a request
@@ -133,22 +131,16 @@ MOO-side setup for scratch is documented in `docs/MOO-SETUP.md`.
 
 ## Object / Property Browsers
 
-The IDE can open browser tabs for object/property inspection and navigation.
+The IDE can open browser tabs for existing objects, verbs, and properties.
+**Load Verbs** and **Load Props** fetch data when the active game has completed
+negotiation of `dns-org-dome-client-verb-prop-browser` 1.0. Without that
+package, the load controls are disabled. Check **Client Options → Protocols
+→ MCP** for the package's status.
 
-Loading data uses SDWC OOB commands:
-
-- `#$# SDWC%%VERBS%%<objectId>`
-- `#$# SDWC%%PROPS%%<objectId>`
-
-Controlled by:
-
-- `IDE_OBJECT_BROWSER_ENABLED` (default: true)
-- `IDE_PROPERTY_BROWSER_ENABLED` (default: true)
-
-Selecting a row opens the edit target:
-
-- Verb: `@edit <obj>:<verb>`
-- Property: `@edit <obj>.<property>`
+Deployments can control the tabs with `IDE_OBJECT_BROWSER_ENABLED` and
+`IDE_PROPERTY_BROWSER_ENABLED`, both enabled by default. Selecting an entry
+runs the game's `@edit <obj>:<verb>` or `@edit <obj>.<property>` command.
+The game decides how to open the editor. [Browser package contract](SDWC-OOB.md#mcp-verb-and-property-browser)
 
 ## Ctrl/Cmd-Click Navigation
 
@@ -166,25 +158,14 @@ So emitted command becomes:
 
 - `@edit <obj>:<verb> --open-parent`
 
-## Hover Overlays (SDWC)
+## Hover Previews
 
-In `@program` tabs, hovering detected references triggers SDWC overlay fetches.
+In verb editor tabs, hover over a detected verb or property reference for a
+preview. The IDE uses the negotiated browser package's `verb-overlay` and
+`prop-overlay` requests. The MOO decides what the player can inspect.
+Deployments can disable previews with `IDE_HOVER_OVERLAYS_ENABLED`. [Browser package contract](SDWC-OOB.md#mcp-verb-and-property-browser)
 
-Requests:
-
-- Verb: `#$# SDWC%%VERB-OVERLAY%%<obj>%%<verb>`
-- Property: `#$# SDWC%%PROP-OVERLAY%%<obj>%%<prop>`
-
-Controlled by `IDE_HOVER_OVERLAYS_ENABLED` (default: true).
-
-Responses are routed from buffer parsing to IDE via `postMessage`:
-
-- `ide-verb-overlay`
-- `ide-prop-overlay`
-
-Overlay results are cached by object/item key to reduce repeat calls.
-
-## VMS Note Flow (Optional)
+## Legacy VMS Note Flow (Optional)
 
 Controlled by env:
 
@@ -242,7 +223,7 @@ Relevant env toggles:
 
 ## MOO Requirements
 
-The IDE relies on MOO-side command support for edit/save plus SDWC verbs for browser/overlay features.
+See [MOO Setup](MOO-SETUP.md#mcp-21-setup) for MCP, browser and hover support, ToastCore's built-in editor hooks, and legacy local-edit commands.
 
 See:
 

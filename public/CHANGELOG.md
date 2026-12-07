@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## 2026-12-07
 
+### Changed
+- Document MCP setup, game-side package contracts, and ToastCore integration.
+- Bump Dome Client to 5.0.0. Existing games using SDWC controls for IDE browsing, hover previews, context profiles, or text wrapping need to migrate them to the corresponding [MCP 2.1 packages](https://github.com/SindomeCorp/dome-client/blob/main/docs/SDWC-OOB.md#supported-packages).
+
 ### Fixed
 - Keep IDE saves and reconnects tied to the game that opened the document.
 - Refresh clean tabs when a verb changes while preserving unsaved drafts.

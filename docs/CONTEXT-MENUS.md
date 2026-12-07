@@ -57,7 +57,7 @@ The worker compiles each configured rule once per valid configuration revision. 
 
 ## Server selection and session boundaries
 
-After detecting the webclient and checking the logged-in player's role, send the MCP context-profile package's `select` message with a known ID such as `player`, `gm`, or `programmer`. See [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
+After negotiating `dns-org-dome-client-context-profile` and checking the logged-in player's role, send `select` with a known ID such as `player`, `gm`, or `programmer`. [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile)
 
 No profile object, regex, template, action list or URL is accepted. Invalid/unknown IDs clear the previous server override and use Options selection. There is no automatic command response to profile selection. Configure additional role profiles in client JSON before sending their IDs.
 

@@ -137,8 +137,8 @@ color codes. A long line wrapping onto several screen rows is still one incoming
 line. If any enabled rule matches, the line appears once in secondary and is
 absent from main until the split closes.
 
-Game-marked SDWC nowrap blocks stay together. The first nonblank content line
-is tested against the filters selected when the block starts; a match sends the
+Preformatted blocks marked through Dome's MCP nowrap package stay together.
+The first nonblank content line is tested against the filters selected when the block starts; a match sends the
 entire block to secondary, including blank and continuation lines. For example,
 selecting **Grid Output** routes a block beginning with `[g]`. Later matches or
 filter changes do not change that block's destination. Blank-only blocks stay in
@@ -152,7 +152,7 @@ position when nowrap display is enabled. History limits remove a complete
 chronological prefix through
 the end of a block when the limit cuts into it, including any command echo
 between its lines. Further lines of an unfinished, removed block are discarded
-until its end marker. See [Dome Client MCP packages](SDWC-OOB.md).
+until its end marker. See [Mobile Friendly Text Wrap contract](SDWC-OOB.md#mobile-friendly-text-wrap).
 
 When custom filters are allowed:
 
