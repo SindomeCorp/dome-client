@@ -97,7 +97,7 @@ Set `MUD_TLS_ENABLED=true` to expose an optional **Use TLS** connection choice f
 - Client options Import/Export workflow: download all preferences as JSON, import recognized keys locally, validate ranges, normalize legacy values, and reset to defaults with explicit confirmation.
 - Session log export as HTML for preserving and sharing scrollback, with a client option to switch between default self-contained inline CSS and a lighter legacy linked stylesheet mode.
 - [Split output windows and efficient scrollback](docs/OUTPUT-WINDOWS.md): a resizable secondary window, grouped channel presets and optional custom regex, full-history Find, mouse selection across scrollback, and unified logs. Only nearby output is rendered, including in single-window sessions.
-- Better nowrap output handling via SDWC markers (`SDWC-START-NOWRAP` / `SDWC-END-NOWRAP`) and a mobile-friendly wrap option for long horizontal content.
+- Mobile Friendly Text Wrap for maps, tables, and other preformatted output on games that negotiate the Dome nowrap package.
 - Built-in keyboard shortcuts for both client and IDE workflows.
 - Optional [URL-shortener integration](docs/URL-SHORTENER.md). `SHORTEN_DOMAIN` sets the public hostname; `SHORTEN_USE_HTTPS` defaults to `true`, or can be set to `false` for HTTP links. Backend shortener API requests remain HTTP.
 - Optional status-service integration.
@@ -166,9 +166,9 @@ Existing URLs may remain in Search Console as blocked by robots.txt; these rules
 ## IDE Features
 
 - Built-in IDE editor for verb and property editing, including multi-tab editing workflows.
-- Object Browser and Property Browser panes in the IDE for fast navigation across loaded objects.
+- Object Browser and Property Browser panes for games that negotiate the Dome browser package.
 - Ctrl/Cmd-click code navigation in the IDE (`@edit` target jumps), with optional parent-chain lookup support.
-- Hover overlays in the IDE for verb/property metadata lookups via SDWC out-of-band commands.
+- IDE hover previews for verb and property references through the same MCP browser package.
 - Optional VMS note workflow for program saves (can append a commit-style note line after `@program` saves).
 - Optional MOO parser diagnostics for verb editors, with a deployment flag to block `@program` saves while parser errors are visible.
 - Scratch pad workflow (`@scratch` / `@edit me.scratch`) for temporary editing and recall.
@@ -258,15 +258,17 @@ When `NODE_SOCKET_PROXIED=true`, block-list checks use the left-most `X-Forwarde
 The in-browser editor uses [Ace](https://ace.c9.io/) v1.45.2 with a custom MOO mode and optional Vim keybindings. Custom modules live under `src/client/features/editor/ace` and are bundled during the build. Run `npm start` or `npm run build` after editing these modules to regenerate client assets. See [docs/ace-notes.md](docs/ace-notes.md) for details.
 
 Games that offer MUD Client Protocol 2.1 and Simple Edit 1.0 can open verbs and
-text in the IDE. See the [IDE guide](docs/ide-editor.md#mud-client-protocol-mcp-simple-edit)
-for the save workflow and protocol limits.
+text in the IDE. Check **Client Options → Protocols → MCP** for the current
+game's advertised packages and their negotiation status. See the
+[IDE guide](docs/ide-editor.md#mud-client-protocol-mcp-simple-edit) for the
+player workflow and [MOO Setup](docs/MOO-SETUP.md#mcp-21-setup) for ToastCore
+hooks and custom integrations.
 
 ## Advanced Setup Guides
 
 ### MOO Verbs for Local Editing
 
-If you want the IDE to function properly you'll need to make a few verb changes/additions on your MOO.
-- [MOO Verbs Setup](docs/MOO-SETUP.md)
+Stock ToastCore includes MCP 2.1 and Simple Edit. The [MOO setup guide](docs/MOO-SETUP.md) covers that integration, optional Dome packages, and legacy editor commands.
 
 ### Advanced Setup
 - [Creating and using context-menu JSON files](docs/CONTEXT-MENU-JSON.md)
