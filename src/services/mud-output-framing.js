@@ -2,7 +2,7 @@ import { MAX_MCP_LINE_BYTES } from "./mud-mcp.js";
 
 const MESSAGE = "#$#";
 const QUOTED = "#$\"";
-const MARKER = "#$# dome-client-user";
+const IDENTITY_MARKERS = ["#$# dome-client-user", "#$# dome-client-user identify"];
 const LEGACY_EDIT = "#$# edit";
 const RETIRED_SDWC = "#$# SDWC";
 
@@ -22,10 +22,10 @@ export function createMudOutputFramer() {
       return !complete && ".".startsWith(line) ? undefined : "raw";
     }
     if (line.startsWith(MESSAGE + " ")) {
-      if (line === MARKER && complete) return "identity";
+      if (complete && IDENTITY_MARKERS.includes(line)) return "identity";
       if (line.startsWith(LEGACY_EDIT + " ") || (line === LEGACY_EDIT && complete)) return "legacy-header";
       if (line.toUpperCase().startsWith(RETIRED_SDWC)) return "discard";
-      if (!complete && ([MARKER, LEGACY_EDIT].some(prefix => prefix.startsWith(line)) ||
+      if (!complete && (IDENTITY_MARKERS.some(marker => marker.startsWith(line)) || LEGACY_EDIT.startsWith(line) ||
         RETIRED_SDWC.startsWith(line.toUpperCase()))) return;
       return "raw";
     }

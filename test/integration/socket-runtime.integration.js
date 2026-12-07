@@ -539,7 +539,7 @@ test("integration: socketProxied uses x-forwarded-for for dome-client-user marke
   socket.handshake.address = "127.0.0.1";
   socket.handshake.headers["x-forwarded-for"] = "203.0.113.7";
   await socketController.connection(socket);
-  conn.emit("data", Buffer.from("#$# dome-client-user\r\n"));
+  conn.emit("data", Buffer.from("#$# dome-client-user identify\r\n"));
 
   assert.ok(writes.includes("@dome-client-user 203.0.113.7\r\n"));
   t.mock.restoreAll();

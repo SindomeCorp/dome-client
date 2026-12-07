@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Keep IDE saves and reconnects tied to the game that opened the document.
 - Refresh clean tabs when a verb changes while preserving unsaved drafts.
 - Restrict IDE messages to the game window and report unavailable browser data.
+- Restore automatic context menu selection when Anaconda identifies a Dome connection.
 
 ## 2026-12-04
 

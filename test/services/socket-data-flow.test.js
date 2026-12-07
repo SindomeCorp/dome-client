@@ -118,17 +118,28 @@ test("forwardMudData falls back to original data when shortening fails", async (
   assert.equal(context.warnings[0][0], "url shortening failed");
 });
 
-test("forwardMudData responds to dome-client-user marker", async () => {
+test("both Dome login markers trigger one identity reply at every network split", async () => {
+  for (const marker of ["#$# dome-client-user", "#$# dome-client-user identify"]) {
+    const line = marker + "\r\n";
+    for (let split = 0; split <= line.length; split++) {
+      const context = createContext();
+      const options = { ...context, getUserIdentity: () => "127.0.0.9" };
+      await forwardMudData({ ...options, data: Buffer.from(line.slice(0, split)) });
+      await forwardMudData({ ...options, data: Buffer.from(line.slice(split)) });
+      assert.deepEqual(context.writes, ["@dome-client-user 127.0.0.9\r\n"]);
+      assert.deepEqual(context.events, []);
+    }
+  }
+});
+
+test("a marker with extra text is ordinary output", async () => {
   const context = createContext();
-  await forwardMudData({
-    ...context,
-    data: Buffer.from("#$# dome-client-user\r\n"),
-    shortenEnabled: true,
-    shortenUrls: async () => "short",
-    getUserIdentity: () => "127.0.0.9"
-  });
-  assert.deepEqual(context.writes, ["@dome-client-user 127.0.0.9\r\n"]);
-  assert.deepEqual(context.events, []);
+  const options = { ...context, getUserIdentity: () => "127.0.0.9" };
+  const marker = "#$# dome-client-user identify";
+  await forwardMudData({ ...options, data: Buffer.from(marker) });
+  await forwardMudData({ ...options, data: Buffer.from(" extra\r\n") });
+  assert.deepEqual(context.writes, []);
+  assert.equal(context.events.map(event => event[1]).join(""), marker + " extra\r\n");
 });
 
 test("fragmented login detection keeps display text and discards retired context markers", async () => {
