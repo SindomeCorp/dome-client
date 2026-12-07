@@ -199,6 +199,148 @@ test("Options shows live MCP packages and clears them when the connection change
   }
 });
 
+test("Options shows GMCP status and clears its feeds when the connection changes", async (t) => {
+  const overlay = await ejs.renderFile("views/partials/client-options-overlay.ejs", {
+    clientOptionGroups: CLIENT_OPTION_GROUPS,
+    contextMenus: { enabled: false },
+    outputWindows: { enabled: false },
+    shortenEnabled: false
+  });
+  const { window: optionsWindow } = new JSDOM(overlay, { url: "http://example.com" });
+  optionsWindow.shortenEnabled = false;
+  t.after(() => optionsWindow.close());
+  const doc = optionsWindow.document;
+  setupClientOptionsTabs({ root: doc });
+  doc.getElementById("client-options-tab-protocols").click();
+  doc.getElementById("protocol-tab-gmcp").click();
+  assert.equal(doc.getElementById("protocol-panel-gmcp").classList.contains("hide"), false);
+  assert.equal(doc.getElementById("protocol-panel-mcp").classList.contains("hide"), true);
+  const summary = doc.getElementById("gmcp-status-summary");
+  const client = createClientState();
+  client.disconnectView = dome.disconnectView;
+  const connect = () => {
+    const socket = new EventEmitter();
+    socket.disconnect = () => {};
+    setupSocket({ client, doc, win: optionsWindow, ioClient: () => socket, sleepFn: async () => {} });
+    socket.emit("connected");
+    return socket;
+  };
+  const first = connect();
+  const vitals = { hp: 100 };
+  const room = { num: 5922, name: "At the entrance of the park" };
+  const disconnected = { connected: false, vitals: null, room: null };
+  assert.equal(summary.textContent, "GMCP disconnected.");
+  first.emit("gmcp-data", { name: "char.vitals", data: vitals });
+  assert.deepEqual(client.gmcp, disconnected);
+  first.emit("gmcp-status", true);
+  assert.equal(summary.textContent, "GMCP connected.");
+  first.emit("gmcp-data", { name: "char.vitals", data: vitals });
+  first.emit("gmcp-data", { name: "room.info", data: room });
+  assert.deepEqual(client.gmcp, { connected: true, vitals, room });
+  first.emit("gmcp-status", false);
+  assert.deepEqual(client.gmcp, disconnected);
+  first.emit("gmcp-status", true);
+  first.emit("gmcp-data", { name: "room.info", data: room });
+  first.emit("disconnect");
+  assert.deepEqual(client.gmcp, disconnected);
+  const second = connect();
+  second.emit("gmcp-status", true);
+  first.emit("gmcp-status", false);
+  first.emit("gmcp-data", { name: "room.info", data: room });
+  assert.equal(summary.textContent, "GMCP connected.");
+  assert.deepEqual(client.gmcp, { connected: true, vitals: null, room: null });
+});
+
+test("GMCP presets, live mapping, and profile sharing work through the game connection", async (t) => {
+  const markup = await ejs.renderFile("views/client.ejs", {
+    debugMode: true,
+    req: {},
+    showReporter: () => true,
+    decache: (path) => path,
+    clientOptionGroups: CLIENT_OPTION_GROUPS,
+    contextMenus: { enabled: false },
+    outputWindows: { enabled: false },
+    shortenEnabled: false
+  });
+  const { window: gameWindow } = new JSDOM(markup, { url: "http://example.com" });
+  t.after(() => gameWindow.close());
+  gameWindow.shortenEnabled = false;
+  const doc = gameWindow.document;
+  const get = (name) => doc.getElementById(`gmcp-${name}`);
+  const dialog = get("setup");
+  // jsdom omits the native dialog and download methods.
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  let exported;
+  gameWindow.URL.createObjectURL = (blob) => { exported = blob; return "blob:profile"; };
+  gameWindow.URL.revokeObjectURL = () => {};
+  t.mock.method(gameWindow.HTMLAnchorElement.prototype, "click", () => {});
+  const saved = new Map();
+  const storage = { get: (key) => saved.get(key), put: (key, value) => saved.set(key, value) };
+  const client = createClientState();
+  client.disconnectView = dome.disconnectView;
+  const connect = (route, preset) => {
+    const socket = new EventEmitter();
+    socket.disconnect = () => {};
+    setupSocket({ client, doc, win: gameWindow, ioClient: () => socket, storage, sleepFn: async () => {} });
+    socket.emit("connected", null, route, preset);
+    socket.emit("gmcp-status", true);
+    return socket;
+  };
+  const send = (socket, name, data) => socket.emit("gmcp-data", { name, data });
+  const hp = () => get("bar").querySelector("[data-gmcp-vital=hp] [data-gmcp-value]").textContent;
+  const room = () => get("bar").querySelector(".gmcp-room").textContent;
+  const aardwolf = connect("aardwolf-route", "aardwolf");
+  send(aardwolf, "char.vitals", { hp: 72, mana: 25 });
+  send(aardwolf, "char.maxstats", { maxhp: 100, maxmana: 50 });
+  send(aardwolf, "room.info", { num: 5922, name: "At the park", zone: "zoo", exits: { e: 5920 } });
+  assert.equal(dialog.open, false);
+  assert.equal(hp(), "72 / 100");
+  assert.match(get("bar").textContent, /25 \/ 50/);
+  assert.equal(room(), "At the park · zoo · #5922 · Exits: e");
+
+  const custom = connect("other-route");
+  assert.equal(hp(), "");
+  assert.equal(get("open").textContent, "Set up game displays");
+  send(custom, "custom.stats", { alternate: { health: "15" } });
+  get("options-open").click();
+  assert.equal(dialog.open, true);
+  assert.match(get("live-data").textContent, /"health": "15"/);
+  const field = get("map-hp");
+  field.value = [...field.options].find((option) => option.textContent === "custom.stats.alternate.health").value;
+  field.dispatchEvent(new gameWindow.Event("change"));
+  assert.equal(dialog.querySelector("[data-gmcp-vital=hp] [data-gmcp-value]").textContent, "15");
+  assert.equal(hp(), "");
+  get("save").click();
+  assert.equal(hp(), "15");
+  get("export").click();
+  const profile = JSON.parse(await exported.text());
+  assert.deepEqual(profile, {
+    version: 1, name: "Game profile", fields: { hp: { message: "custom.stats", path: ["alternate", "health"] } }
+  });
+
+  const customReconnect = connect("other-route");
+  send(customReconnect, "custom.stats", { alternate: { health: 0 } });
+  assert.equal(dialog.open, false);
+  assert.equal(hp(), "0");
+  assert.equal(room(), "");
+
+  const importer = connect("import-route");
+  send(importer, "custom.stats", { alternate: { health: 34 } });
+  get("open").click();
+  const input = get("import-file");
+  Object.defineProperty(input, "files", { value: [new gameWindow.File([JSON.stringify(profile)], "profile.json")] });
+  input.dispatchEvent(new gameWindow.Event("change"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(get("profile-status").textContent, /Profile loaded/);
+  assert.equal(hp(), "");
+  get("save").click();
+  assert.equal(hp(), "34");
+  importer.emit("disconnect");
+  assert.equal(dialog.open, false);
+  assert.equal(get("bar").hidden, true);
+});
+
 test("Options updates wrap and automatic context profile support for the active connection", async () => {
   const overlay = await ejs.renderFile("views/partials/client-options-overlay.ejs", {
     clientOptionGroups: CLIENT_OPTION_GROUPS,

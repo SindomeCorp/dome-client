@@ -21,6 +21,7 @@ Open the [Sindome Public Client](https://pubclient.sindome.org) and enter the ho
 - Split output with channel filters, independent pane settings, full-history Find, and HTML log export. Large scrollbacks render only the output near each pane's scroll position. [Output Windows guide](docs/OUTPUT-WINDOWS.md)
 - Right-click actions for selected output, channel tags, and supported MOO references. [Context Menus guide](docs/CONTEXT-MENUS.md)
 - A multi-tab MOO editor with syntax highlighting, optional diagnostics, scratchpads, and MCP editing. [IDE guide](docs/ide-editor.md)
+- GMCP displays for HP, mana, and current-room information, with an Aardwolf preset and shareable per-game profiles. [GMCP setup](docs/SDWC-OOB.md#gmcp)
 - Command history search with **Ctrl+R**, keyboard shortcuts, optional command hints, input controls for touch screens, configurable word alerts, and optional mobile WebView integration.
 - Per-browser preferences for fonts, colors, autoscroll, and scrollback size, with JSON import, export, and reset.
 - One-click reconnect and an optional game status panel. [Status Service guide](docs/STATUS-SERVICE.md)

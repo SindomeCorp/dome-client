@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## 2026-12-07
 
+### Added
+- Show GMCP connection status in Client Options → Protocols and receive character vitals and room data from games that send them.
+- Show HP, mana, and current room information with the Aardwolf GMCP preset, and map live fields to shareable profiles saved per game.
+
 ### Changed
 - Document MCP setup, game-side package contracts, and ToastCore integration.
 - Bump Dome Client to 5.0.0. Existing games using SDWC controls for IDE browsing, hover previews, context profiles, or text wrapping need to migrate them to the corresponding [MCP 2.1 packages](https://github.com/SindomeCorp/dome-client/blob/main/docs/SDWC-OOB.md#supported-packages).

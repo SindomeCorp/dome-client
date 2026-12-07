@@ -61,6 +61,7 @@
       <div id="client-options-panel-protocols" class="client-options-panel hide" role="tabpanel" aria-labelledby="client-options-tab-protocols" data-tab-panel="protocols">
         <div class="protocol-tabs" role="tablist" aria-label="Supported protocols">
           <button type="button" id="protocol-tab-mcp" class="protocol-tab active" role="tab" aria-selected="true" aria-controls="protocol-panel-mcp" data-protocol-tab="mcp">MCP</button>
+          <button type="button" id="protocol-tab-gmcp" class="protocol-tab" role="tab" aria-selected="false" aria-controls="protocol-panel-gmcp" data-protocol-tab="gmcp">GMCP</button>
         </div>
         <div id="protocol-panel-mcp" role="tabpanel" aria-labelledby="protocol-tab-mcp" data-protocol-panel="mcp" tabindex="0">
           <p id="mcp-status-summary" role="status">No MCP detected.</p>
@@ -70,6 +71,10 @@
             </thead>
             <tbody></tbody>
           </table>
+        </div>
+        <div id="protocol-panel-gmcp" class="hide" role="tabpanel" aria-labelledby="protocol-tab-gmcp" data-protocol-panel="gmcp" tabindex="0">
+          <p id="gmcp-status-summary" role="status">GMCP disconnected.</p>
+          <button id="gmcp-options-open" class="btn" type="button" aria-haspopup="dialog" aria-controls="gmcp-setup" hidden>Game displays</button>
         </div>
       </div>
       <div id="client-options-panel-importexport" class="client-options-panel hide" role="tabpanel" aria-labelledby="client-options-tab-importexport" data-tab-panel="importexport">

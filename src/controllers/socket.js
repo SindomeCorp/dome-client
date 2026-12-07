@@ -13,7 +13,8 @@ import { resolveGameAddress } from "../services/socket-address.js";
 import { forwardMudData } from "../services/socket-data-flow.js";
 import { createTelnetIacProcessor } from "../services/telnet-iac-processor.js";
 import { bindSocketSession } from "../services/socket-session.js";
-import { handleTelnetIacEvent } from "./telnet-iac.js";
+import { createGmcpHandler } from "./telnet-iac.js";
+import { getGmcpPreset } from "../shared/gmcp.js";
 
 const logger = named("controllers/socket");
 
@@ -149,7 +150,7 @@ export async function connection(socket) {
   if (pendingConnection.signal.aborted) return;
 
   const telnetIacProcessor = createTelnetIacProcessor({
-    onEvent: handleTelnetIacEvent,
+    onEvent: createGmcpHandler({ moo, socket }),
     logger
   });
   moo.on("data", async function(data) {
@@ -166,5 +167,6 @@ export async function connection(socket) {
   });
   socket.isActive = true;
   const route = JSON.stringify([gameAddress.host.toLowerCase(), Number(gameAddress.port), gameAddress.useTls]);
-  socket.emit("connected", new Date().toString(), createHash("sha256").update(route).digest("hex"));
+  const preset = getGmcpPreset(gameAddress);
+  socket.emit("connected", new Date().toString(), createHash("sha256").update(route).digest("hex"), preset);
 }

@@ -7,6 +7,8 @@ const DO = 253;
 const DONT = 254;
 const DEFAULT_MAX_SEQUENCE_BYTES = 4096;
 
+export { IAC, SE, SB, WILL, WONT, DO, DONT };
+
 const negotiationCommands = new Set([WILL, WONT, DO, DONT]);
 
 const commandNames = new Map([

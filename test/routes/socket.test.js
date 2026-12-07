@@ -138,6 +138,60 @@ test("connection connect handler clears socket timeout timer", async (t) => {
   dns.promises.reverse = original.reverse;
 });
 
+test("negotiates GMCP and forwards Aardwolf-style vitals and room data", async (t) => {
+  const moo = new EventEmitter();
+  const writes = [];
+  moo.write = (data) => writes.push(data);
+  t.mock.method(net, "connect", () => moo);
+  t.mock.method(dns.promises, "reverse", async () => []);
+  const route = await loadRoute({ multiMud: true });
+  const { socket, events } = createSocket();
+  socket.handshake.query = { host: "AardMud.org", port: "4000" };
+  const connection = route.connection(socket);
+  moo.emit("connect");
+  await connection;
+  assert.equal(events.find(([name]) => name === "connected")[3], "aardwolf");
+
+  const offer = Buffer.from([255, 251, 201]);
+  const frame = (message) => Buffer.concat([Buffer.from([255, 250, 201]), Buffer.from(message), Buffer.from([255, 240])]);
+  const vitals = { hp: 100, mana: 90, moves: 42 };
+  const maxStats = { maxhp: 150, maxmana: 120 };
+  const room = { num: 5922, name: "At the entrance of the park", exits: { e: 5920, s: 5916 } };
+  const vitalsFrame = frame(`Char.Vitals ${JSON.stringify(vitals)}`);
+  moo.emit("data", vitalsFrame);
+  moo.emit("data", offer.subarray(0, 2));
+  moo.emit("data", offer.subarray(2));
+  moo.emit("data", offer);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].subarray(0, 3), Buffer.from([255, 253, 201]));
+  assert.match(writes[0].toString(), /Core\.Hello \{"client":"Dome Client","version":"[^"]+"\}/);
+  assert.match(writes[0].toString(), /Core\.Supports\.Set \["Char 1","Room 1"\]/);
+
+  moo.emit("data", vitalsFrame.subarray(0, 10));
+  moo.emit("data", Buffer.concat([
+    vitalsFrame.subarray(10),
+    frame(`room.info ${JSON.stringify(room)}`),
+    frame(`Char.Maxstats ${JSON.stringify(maxStats)}`),
+    frame("room.info invalid JSON"),
+    frame(`custom.room ${JSON.stringify(["n", "e"])}`),
+    frame("!invalid.name {}"),
+    Buffer.from("ordinary output\r\n")
+  ]));
+  moo.emit("data", Buffer.from([255, 252, 201]));
+  moo.emit("data", vitalsFrame);
+
+  assert.deepEqual(events.filter(([name]) => name.startsWith("gmcp-")), [
+    ["gmcp-status", true],
+    ["gmcp-data", { name: "char.vitals", data: vitals }],
+    ["gmcp-data", { name: "room.info", data: room }],
+    ["gmcp-data", { name: "char.maxstats", data: maxStats }],
+    ["gmcp-data", { name: "custom.room", data: ["n", "e"] }],
+    ["gmcp-status", false]
+  ]);
+  assert.ok(events.some(([name, value]) => name === "data" && value === "ordinary output\r\n"));
+  assert.deepEqual(writes[1], Buffer.from([255, 254, 201]));
+});
+
 test("userIp handles object and proxied addresses", async () => {
   const moo = new EventEmitter();
   moo.write = () => {};

@@ -170,3 +170,46 @@ notify(player, "#$# dome-client-user");
 ```
 
 If you use this hook, implement `@dome-client-user` on the appropriate player class and associate the response with the pending request for that connection. The argument is client-reported metadata. Use trusted connection information for authentication and access checks. The optional MCP packages work through their negotiated session and key.
+
+## GMCP
+
+Dome also supports the Generic MUD Communication Protocol over Telnet option 201.
+Check **Client Options → Protocols → GMCP** to see whether it is connected. A
+connected status means the game offered GMCP and Dome accepted it. Individual
+messages may arrive later, such as after character login.
+
+The game and client negotiate the Telnet option first. Dome then sends
+`Core.Hello` and advertises the `Char 1` and `Room 1` modules with
+`Core.Supports.Set`. GMCP defines named messages with optional JSON payloads.
+Games decide which modules and messages they send, and their documentation
+defines the payload fields. The module list does not describe each message's
+schema. [GMCP protocol reference](https://mudstandards.org/mud/gmcp/) · [Core and package conventions](https://www.achaea.com/local/Achaea_GMCP_Spec_20140311.pdf)
+
+The Aardwolf preset shows HP, mana, and the current room below the output
+window. It reads current values from `char.vitals`, maximums from
+`char.maxstats`, and room name, zone, ID, and exits from `room.info`.
+Dome automatically selects this preset for the published Aardwolf hostnames
+and ports. A saved profile takes precedence. [Aardwolf GMCP messages](https://aardwolf.com/wiki/index.php/Clients/GMCP) · [Aardwolf connection details](https://www.aardwolf.com/play/)
+
+Open **Game displays** below the output window or in **Client Options →
+Protocols → GMCP** while GMCP is connected. Select a live message to see its
+latest payload and to use its fields in the mapping dropdowns. Current and
+maximum vitals can come from different messages. The current-room display
+accepts exits as an object keyed by direction, a list of direction names, or
+a list of objects with a `dir` or `direction` field.
+
+Use **Save for this game** to apply and remember the profile in this browser.
+**Export JSON** downloads the current mappings and profile name. **Import JSON**
+loads them into the editor for review before saving them for the current game.
+For example, this profile maps Aardwolf HP from two different messages.
+
+```json
+{
+  "version": 1,
+  "name": "Aardwolf HP",
+  "fields": {
+    "hp": { "message": "char.vitals", "path": ["hp"] },
+    "maxHp": { "message": "char.maxstats", "path": ["maxhp"] }
+  }
+}
+```

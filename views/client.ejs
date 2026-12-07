@@ -12,6 +12,10 @@ var useMinified = !debugMode;
     <div id="output-divider" class="output-divider hide" role="separator" tabindex="0" aria-label="Resize output windows" aria-orientation="vertical" aria-valuemin="15" aria-valuemax="85" aria-valuenow="30"></div>
     <%- include("partials/output-window-panel", { panelName: "secondary" }) %>
   </div>
+  <section id="gmcp-bar" aria-label="GMCP displays" hidden>
+    <%- include("partials/gmcp-readout") %>
+    <button id="gmcp-open" class="btn btn-xs" type="button" aria-haspopup="dialog" aria-controls="gmcp-setup">Set up game displays</button>
+  </section>
   <%- include('partials/mini-controls') %>
   <div class="input-buffer-row">
     <textarea
@@ -41,5 +45,6 @@ var useMinified = !debugMode;
 <%- include('partials/shortcuts-overlay') %>
 <%- include('partials/history-search-overlay') %>
 <%- include('partials/client-options-overlay') %>
+<%- include("partials/gmcp-setup") %>
 <%- include('partials/disconnect-buttons') %>
   <script defer src="<%=decache('/js/player-client' + (useMinified ? '.min' : '') + '.js')%>"></script>

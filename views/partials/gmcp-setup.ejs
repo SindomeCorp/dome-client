@@ -1,0 +1,36 @@
+<dialog id="gmcp-setup" aria-labelledby="gmcp-setup-heading">
+  <header class="gmcp-setup-header">
+    <h2 id="gmcp-setup-heading">Game displays</h2>
+    <form method="dialog"><button class="btn" type="submit" autofocus>Close</button></form>
+  </header>
+  <div class="gmcp-setup-section">
+    <label for="gmcp-profile-name">Profile name</label>
+    <input id="gmcp-profile-name" type="text" maxlength="80">
+    <div class="gmcp-setup-actions">
+      <button id="gmcp-load-preset" class="btn" type="button">Load Aardwolf preset</button>
+      <button id="gmcp-clear-mappings" class="btn" type="button">Clear mappings</button>
+    </div>
+  </div>
+  <div class="gmcp-setup-section">
+    <label for="gmcp-live-message">Live messages</label>
+    <select id="gmcp-live-message"></select>
+    <pre id="gmcp-live-data"></pre>
+    <p>Choose a message to see its data and map its fields below.</p>
+  </div>
+  <fieldset class="gmcp-setup-section gmcp-mapping-fields">
+    <legend>Display fields</legend>
+    <div id="gmcp-fields"></div>
+  </fieldset>
+  <div class="gmcp-setup-section">
+    <h3>Preview</h3>
+    <%- include("gmcp-readout") %>
+    <p id="gmcp-preview-empty">Waiting for mapped values.</p>
+  </div>
+  <div class="gmcp-setup-actions">
+    <button id="gmcp-save" class="btn btn-primary" type="button">Save for this game</button>
+    <button id="gmcp-import" class="btn" type="button">Import JSON</button>
+    <input id="gmcp-import-file" type="file" accept=".json,application/json" hidden>
+    <button id="gmcp-export" class="btn" type="button">Export JSON</button>
+  </div>
+  <p id="gmcp-profile-status" role="status"></p>
+</dialog>

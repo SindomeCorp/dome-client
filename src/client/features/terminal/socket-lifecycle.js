@@ -2,6 +2,7 @@ import { io } from "socket.io-client";
 import { logger, SOCKET_STATE_ENUM } from "../../core/constants.js";
 import { store } from "../../core/store.js";
 import { renderMcpStatus } from "../options/page/mcp-status.js";
+import { setupGmcpProfiles } from "../gmcp/setup.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -27,14 +28,23 @@ export function setupSocket({
   poweredByValue = globalThis.poweredBy,
   sleepFn = sleep
 } = {}) {
+  client.gmcpProfiles ??= setupGmcpProfiles({ doc, win, storage });
+  const setGmcpConnection = (connected, game, preset) => {
+    client.gmcp = { connected, vitals: null, room: null };
+    client.gmcpProfiles?.connect(connected ? game : null, preset);
+    const summary = doc.getElementById("gmcp-status-summary");
+    if (summary) summary.textContent = connected ? "GMCP connected." : "GMCP disconnected.";
+  };
   client.resetOutputStream?.();
   client.contextMenus?.resetSession();
   renderMcpStatus(doc);
+  setGmcpConnection(false);
   const previousSocket = client.socket;
   client.socket = undefined;
   previousSocket?.disconnect?.();
   let sessionActive = false;
   let sessionGeneration = 0;
+  let gmcpPreset;
   const updateBrowserSupport = (available) => {
     ioSocket.domeBrowser = available;
     if (client.ideWindow && !client.ideWindow.closed) {
@@ -47,6 +57,7 @@ export function setupSocket({
     updateBrowserSupport(false);
     sessionGeneration++;
     renderMcpStatus(doc);
+    setGmcpConnection(false);
   };
   const onDisconnectedHandler = function() {
     if (client.socket !== ioSocket) return;
@@ -83,10 +94,11 @@ export function setupSocket({
   };
 
   let initialCommand = false;
-  const onConnectedHandler = async function(_date, route) {
+  const onConnectedHandler = async function(_date, route, preset) {
     if (client.socket !== ioSocket || sessionActive) return;
     sessionActive = true;
     ioSocket.domeGame = typeof route === "string" ? JSON.stringify([endpoint, route]) : null;
+    gmcpPreset = preset;
     const generation = ++sessionGeneration;
     const ownsSession = () => client.socket === ioSocket && generation === sessionGeneration;
     client.contextMenus?.resetSession();
@@ -173,6 +185,15 @@ export function setupSocket({
     updateBrowserSupport(Boolean(status?.complete && status.packages?.some(entry =>
       entry.name === "dns-org-dome-client-verb-prop-browser" && entry.negotiatedVersion)));
     renderMcpStatus(doc, status);
+  });
+  ioSocket.on("gmcp-status", (connected) => {
+    if (client.socket === ioSocket && sessionActive) setGmcpConnection(connected === true, ioSocket.domeGame, gmcpPreset);
+  });
+  ioSocket.on("gmcp-data", ({ name, data }) => {
+    if (client.socket !== ioSocket || !sessionActive || !client.gmcp.connected) return;
+    if (name === "char.vitals") client.gmcp.vitals = data;
+    else if (name === "room.info") client.gmcp.room = data;
+    client.gmcpProfiles?.receive(name, data);
   });
   ioSocket.on("mcp-editor", ({ id, name, type, content, target, ticket }) => {
     const generation = sessionGeneration;
