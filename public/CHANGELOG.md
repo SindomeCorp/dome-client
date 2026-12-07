@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-07
+
+### Fixed
+- Keep IDE saves and reconnects tied to the game that opened the document.
+- Refresh clean tabs when a verb changes while preserving unsaved drafts.
+- Restrict IDE messages to the game window and report unavailable browser data.
+- Restore automatic context menu selection when Anaconda identifies a Dome connection.
+
+## 2026-12-04
+
+### Added
+- Open and edit MOO verbs and text in the IDE on games that support MUD Client Protocol 2.1 and Simple Edit 1.0.
+- Prompt for a VMS note in the IDE and confirm that the game saved the verb when the Sindome VMS companion is available.
+- View MCP versions, packages advertised by the game, and their negotiation status under Client Options → Protocols.
+- Support optional MCP packages for game-selected context menus and unwrapped terminal output.
+- Negotiate IDE verb and property browsing over MCP.
+
+### Changed
+- Enable Mobile Friendly Text Wrap only on games that negotiate it, and show whether the game can select a context menu profile automatically.
+
+### Fixed
+- Reopening a verb after reconnecting refreshes the IDE tab's save reference and preserves unsaved changes.
+- Reopening a verb after reloading the game page delivers its new save reference to the IDE window that stayed open.
+- Save an open Sindome verb draft after logging back in without reopening it when the game supports edit renewal.
+- Center IDE verb save feedback beneath the editing label.
+
 ## 2026-12-01
 
 ### Fixed

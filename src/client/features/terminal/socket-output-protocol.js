@@ -26,9 +26,8 @@ function createEditorState() {
 }
 
 function findMetaIndex(segment) {
-  if (segment.startsWith("#$#")) return 0;
-  const newline = segment.indexOf("\n#$#");
-  return newline < 0 ? -1 : newline + 1;
+  const match = /(^|\n)#\$[#"]/.exec(segment);
+  return match ? match.index + match[1].length : -1;
 }
 
 function parseMetaLine(metaLine) {
@@ -197,6 +196,11 @@ export function createSocketOutputProtocolParser() {
         const end = segment.indexOf("\n");
         const lineEnd = end === -1 ? segment.length : end;
         const metaLine = segment.slice(0, lineEnd);
+        if (metaLine.startsWith("#$\"")) {
+          events.push({ type: "text", text: segment.slice(3, lineEnd + 1) });
+          segment = segment.slice(lineEnd + 1);
+          continue;
+        }
         const command = metaLine.slice(4);
         const editorMeta = command === "edit" || command.startsWith("edit ") ? parseMetaLine(metaLine) : null;
         const metaCommand = editorMeta?.metaCommand ?? command;

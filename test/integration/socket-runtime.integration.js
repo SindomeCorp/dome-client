@@ -475,7 +475,7 @@ test("integration: multi-mud handshake uses query host/port, falls back on inval
   const good = createSocket().socket;
   good.handshake.query = { host: "Chosen.Game.Example", port: "6000" };
   await socketController.connection(good);
-  connections[0].emit("data", Buffer.from("#$# dome-client-user"));
+  connections[0].emit("data", Buffer.from("#$# dome-client-user\r\n"));
 
   const bad = createSocket().socket;
   bad.handshake.query = { host: " ", port: "99999" };
@@ -539,7 +539,7 @@ test("integration: socketProxied uses x-forwarded-for for dome-client-user marke
   socket.handshake.address = "127.0.0.1";
   socket.handshake.headers["x-forwarded-for"] = "203.0.113.7";
   await socketController.connection(socket);
-  conn.emit("data", Buffer.from("#$# dome-client-user"));
+  conn.emit("data", Buffer.from("#$# dome-client-user identify\r\n"));
 
   assert.ok(writes.includes("@dome-client-user 203.0.113.7\r\n"));
   t.mock.restoreAll();
@@ -833,7 +833,7 @@ test("integration: socketProxied handles x-forwarded-for proxy chains consistent
   const { socket } = createSocket();
   socket.handshake.headers["x-forwarded-for"] = "203.0.113.9, 10.0.0.4, 10.0.0.5";
   await socketController.connection(socket);
-  moo.emit("data", Buffer.from("#$# dome-client-user"));
+  moo.emit("data", Buffer.from("#$# dome-client-user\r\n"));
 
   assert.ok(writes.includes("@dome-client-user 203.0.113.9, 10.0.0.4, 10.0.0.5\r\n"));
   t.mock.restoreAll();

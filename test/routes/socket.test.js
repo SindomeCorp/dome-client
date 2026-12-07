@@ -860,7 +860,7 @@ test("socket route connection lifecycle", async (t) => {
     await p;
 
     delete socket.hostname;
-    moo.emit("data", Buffer.from("hi #$# dome-client-user there"));
+    moo.emit("data", Buffer.from("hi\r\n#$# dome-client-user\r\n"));
     await new Promise(r => setImmediate(r));
     assert.ok(writes.some(line => line.includes("@dome-client-user 127.0.0.9\r\n")));
 
@@ -1334,7 +1334,7 @@ test("socket route connection lifecycle", async (t) => {
     moo.emit("connect");
     await p;
 
-    moo.emit("data", Buffer.from("#$# dome-client-user"));
+    moo.emit("data", Buffer.from("#$# dome-client-user\r\n"));
     assert.ok(writes.some(w => w.startsWith("@dome-client-user")));
     moo.emit("data", Buffer.from("plain"));
     assert.ok(events.some(e => e[0] === "data" && e[1] === "plain"));
@@ -1421,7 +1421,7 @@ test("socket route connection lifecycle", async (t) => {
     moo.emit("error", err);
     assert.ok(errorLogs.some(m => m.includes("ERR 5.6.7.8") && m.includes("iPhone")));
 
-    moo.emit("data", Buffer.from("#$# dome-client-user"));
+    moo.emit("data", Buffer.from("#$# dome-client-user\r\n"));
     assert.ok(writes.includes("@dome-client-user resolved.host\r\n"));
 
     net.connect = original.connect;

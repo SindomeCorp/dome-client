@@ -105,8 +105,11 @@ export function EditorToolbar({
           )}
         </div>
 
-        <div className="hidden md:block flex-1 min-w-0 text-center text-lg text-ink-muted truncate">
-          {editingLabel}
+        <div className="order-last mt-1 w-full min-w-0 text-center text-xs text-ink-muted md:order-none md:mt-0 md:w-auto md:flex-1 md:text-lg">
+          <div className="truncate">{editingLabel}</div>
+          {activeTab?.mcpEdit && (
+            <div role="status" className="mt-0.5 text-xs empty:mt-0">{activeTab.mcpSaveStatus}</div>
+          )}
         </div>
 
         <div className="ml-auto flex items-center gap-1 md:gap-3">
@@ -122,13 +125,12 @@ export function EditorToolbar({
                     activeTab?.dirty ? "bg-warn-500" : "bg-ok-500"
                   }`}
                 />
-                {activeTab?.dirty ? "Unsaved" : "Saved"}
+                {activeTab?.dirty ? "Unsaved" : activeTab?.mcpEdit && !activeTab.mcpEdit.target ? "From game" : "Saved"}
               </span>
             </div>
           )}
 
-          {activeTab?.commandTarget &&
-          activeTab.commandTarget !== "none" && (
+          {(activeTab?.mcpEdit || (activeTab?.commandTarget && activeTab.commandTarget !== "none")) && (
             <button
               onClick={onSave}
               className="inline-flex items-center gap-1 md:gap-2 px-1 py-0.5 text-[11px] md:px-4 md:py-2 md:text-base rounded-md bg-brand-600 text-ink-invert hover:bg-brand-500 active:translate-y-[0.5px] transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/50"
@@ -164,10 +166,6 @@ export function EditorToolbar({
             Close
           </button>
         </div>
-      </div>
-
-      <div className="mt-1 text-center text-xs text-ink-muted truncate md:hidden">
-        {editingLabel}
       </div>
     </div>
   );

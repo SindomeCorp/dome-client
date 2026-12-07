@@ -1,6 +1,7 @@
 import React from "react";
 
 export function ObjectBrowser({
+  canBrowse,
   collapsedObjects,
   objectGraph,
   onEditVerb,
@@ -23,6 +24,7 @@ export function ObjectBrowser({
             .sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" }))
             .map(([objectId, verbs]) => (
               <ObjectVerbSection
+                canBrowse={canBrowse}
                 key={objectId}
                 collapsed={collapsedObjects[objectId] ?? true}
                 objectId={objectId}
@@ -39,6 +41,7 @@ export function ObjectBrowser({
 }
 
 function ObjectVerbSection({
+  canBrowse,
   collapsed,
   objectId,
   onEditVerb,
@@ -60,6 +63,8 @@ function ObjectVerbSection({
         <button
           type="button"
           className="text-sm text-brand-600 hover:text-brand-500 hover:underline"
+          disabled={!canBrowse}
+          title={canBrowse ? undefined : "Browsing is unavailable on this connection."}
           onClick={() => onLoadVerbs(objectId)}
         >
           Load Verbs

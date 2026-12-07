@@ -1,66 +1,90 @@
 import { StringDecoder } from "node:string_decoder";
+import { createMudMcp } from "./mud-mcp.js";
+import { createMudOutputFramer } from "./mud-output-framing.js";
 
-const CLIENT_USER_MARKER = "#$# dome-client-user";
-const decoders = new WeakMap();
+const connections = new WeakMap();
 
-export async function forwardMudData({
-  data,
-  moo,
-  socket,
-  logger,
-  shortenEnabled,
-  shortenUrls,
-  getUserIdentity,
-  telnetIacProcessor
-}) {
-  if (!socket.isActive) return;
-  try {
-    const displayData = telnetIacProcessor ? telnetIacProcessor.filter(data) : data;
-    if (displayData.length === 0) {
-      return;
+export function getMudDataFlow({ moo, socket }) {
+  if (connections.has(moo)) return connections.get(moo);
+  const decoder = new StringDecoder("utf8");
+  let pendingOutput;
+  const mcp = createMudMcp({ write: (data, done) => moo.write(data, "utf8", done) });
+  const frame = createMudOutputFramer();
+
+  const flow = {
+    mcp,
+    forward({ data, logger, shortenEnabled, shortenUrls, getUserIdentity, telnetIacProcessor }) {
+      if (!socket.isActive) return;
+      try {
+        const displayData = telnetIacProcessor ? telnetIacProcessor.filter(data) : data;
+        if (!displayData.length) return;
+        const batch = [];
+        const previousMcpStatus = mcp.status;
+        const shortening = shortenEnabled && socket.shortenUrls;
+        frame(decoder.write(displayData), (kind, value, overflow) => {
+          if (kind === "identity") {
+            const identity = Object.hasOwn(socket, "hostname") ? socket.hostname : getUserIdentity(socket);
+            moo.write("@dome-client-user " + identity + "\r\n", "utf8");
+            return;
+          }
+          if (kind === "mcp") {
+            const message = mcp.receive(value, overflow);
+            // Feed validated output controls through the same ordered stream as terminal text.
+            if (message?.control) batch.push({ kind: "data", value: message.control });
+            else if (message) batch.push({ kind: "editor", value: message });
+            return;
+          }
+          const outputKind = shortening && kind === "display" ? "shortenable" : "data";
+          const last = batch.at(-1);
+          if (last?.kind === outputKind) last.value += value;
+          else batch.push({ kind: outputKind, value });
+        });
+        if (mcp.status !== previousMcpStatus) batch.push({ kind: "mcp-status", value: mcp.status });
+        if (!batch.length) return;
+
+        const publish = async () => {
+          for (const { kind, value } of batch) {
+            if (!socket.isActive) return;
+            if (kind === "editor") {
+              socket.emit("mcp-editor", value);
+            } else if (kind === "mcp-status") {
+              socket.emit("mcp-status", value);
+            } else if (kind === "shortenable" && socket.shortenUrls) {
+              let output = value;
+              try {
+                output = await shortenUrls(value);
+              } catch (err) {
+                logger.warn("url shortening failed", err);
+              }
+              if (socket.isActive) socket.emit("data", socket.shortenUrls ? output : value);
+            } else {
+              socket.emit("data", value);
+            }
+          }
+        };
+
+        // A pending shortener must finish before later data or editor events are published.
+        if (!pendingOutput && !batch.some(({ kind }) => kind === "shortenable")) {
+          return publish().catch(err => logger.error("exception caught when receiving data from the moo", err));
+        }
+        const output = (pendingOutput ? pendingOutput.then(publish) : publish())
+          .catch(err => logger.error("exception caught when receiving data from the moo", err));
+        pendingOutput = output;
+        moo.pause?.();
+        return output.finally(() => {
+          if (pendingOutput !== output) return;
+          pendingOutput = undefined;
+          if (socket.isActive) moo.resume?.();
+        });
+      } catch (err) {
+        logger.error("exception caught when receiving data from the moo", err);
+      }
     }
-    let decoder = decoders.get(moo);
-    if (!decoder) {
-      decoder = new StringDecoder("utf8");
-      decoders.set(moo, decoder);
-    }
-    let text = (socket.domeMarkerCarry || "") + decoder.write(displayData);
-    socket.domeMarkerCarry = "";
-    const markerIndex = text.indexOf(CLIENT_USER_MARKER);
-    if (markerIndex !== -1) {
-      const identity = Object.prototype.hasOwnProperty.call(socket, "hostname") ? socket.hostname : getUserIdentity(socket);
-      moo.write("@dome-client-user " + identity + "\r\n", "utf8");
-      const lineStart = text.lastIndexOf("\n", markerIndex) + 1;
-      const lineEnd = text.indexOf("\n", markerIndex);
-      text = text.slice(0, lineStart) + (lineEnd < 0 ? "" : text.slice(lineEnd + 1));
-    }
-    // Keep only a possible fragmented metadata marker, not ordinary output.
-    for (let length = Math.min(text.length, CLIENT_USER_MARKER.length - 1); length > 0; length--) {
-      if (!text.endsWith(CLIENT_USER_MARKER.slice(0, length))) continue;
-      socket.domeMarkerCarry = text.slice(-length);
-      text = text.slice(0, -length);
-      break;
-    }
-    if (!text) return;
-    if (!shortenEnabled || !socket.shortenUrls) {
-      emitActiveData(socket, text);
-      return;
-    }
-    let output = text;
-    try {
-      output = await shortenUrls(text);
-    } catch (err) {
-      logger.warn("url shortening failed", err);
-    }
-    // A preference change can arrive while the shortener request is pending.
-    emitActiveData(socket, socket.shortenUrls ? output : text);
-  } catch (err) {
-    logger.error("exception caught when receiving data from the moo", err);
-  }
+  };
+  connections.set(moo, flow);
+  return flow;
 }
 
-function emitActiveData(socket, data) {
-  if (socket.isActive) {
-    socket.emit("data", data);
-  }
+export function forwardMudData(options) {
+  return getMudDataFlow(options).forward(options);
 }

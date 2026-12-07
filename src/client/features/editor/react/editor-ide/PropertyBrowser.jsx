@@ -2,6 +2,7 @@ import React from "react";
 import { formatObjectPermissions } from "./payloads.js";
 
 export function PropertyBrowser({
+  canBrowse,
   collapsedProperties,
   onEditProperty,
   onLoadProps,
@@ -25,6 +26,7 @@ export function PropertyBrowser({
             .sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" }))
             .map(([objectId, properties]) => (
               <PropertySection
+                canBrowse={canBrowse}
                 key={objectId}
                 collapsed={collapsedProperties[objectId] ?? true}
                 meta={propertyObjectMeta[objectId] || {}}
@@ -42,6 +44,7 @@ export function PropertyBrowser({
 }
 
 function PropertySection({
+  canBrowse,
   collapsed,
   meta,
   objectId,
@@ -68,6 +71,8 @@ function PropertySection({
         <button
           type="button"
           className="text-sm text-brand-600 hover:text-brand-500 hover:underline"
+          disabled={!canBrowse}
+          title={canBrowse ? undefined : "Browsing is unavailable on this connection."}
           onClick={() => onLoadProps(objectId)}
         >
           load props

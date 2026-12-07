@@ -16,7 +16,7 @@ Basic also offers **Underline right-clickable text**, unchecked by default and s
 
 Options → Context Menus shows the active profile and its source: selected by server, Override or Fallback. A brief notice appears when a server message switches the active profile away from the Options fallback. Startup, changes in Options, and server selections that leave the active profile unchanged are silent.
 
-The Basic tab is selected by default and contains the unchecked-by-default Override server context menu selection checkbox and a dropdown of every registered profile, including valid local profiles and staff profiles. The bold active-profile label and source remain visible in both Basic and Advanced. Override settings are saved globally for this client origin across connections, not per game. An enabled valid override wins over the server ID; otherwise the latest recognized current-session ID wins, then automatic fallback to `player`, or the first registered profile if Player is absent. There is no configurable fallback dropdown; older saved fallback preferences are ignored. With no registered profiles, custom menus are disabled and ordinary browser menus remain available. Unchecking immediately restores the current server choice or automatic fallback. These are convenience menus; the game enforces every command's permissions.
+The Basic tab is selected by default and shows whether the game supports automatic profile selection. **Choose a profile manually** is unchecked by default and works with or without game support. The **Profile** dropdown lists all registered profiles, including valid local profiles and staff profiles. The bold active-profile label and source remain visible in both Basic and Advanced. Override settings are saved globally for this client origin across connections, not per game. An enabled valid override wins over the server ID; otherwise the latest recognized current-session ID wins, then automatic fallback to `player`, or the first registered profile if Player is absent. There is no configurable fallback dropdown; older saved fallback preferences are ignored. With no registered profiles, custom menus are disabled and ordinary browser menus remain available. Unchecking immediately restores the current server choice or automatic fallback. These are convenience menus; the game enforces every command's permissions.
 
 The Advanced tab contains the JSON editor, help, file import, Reload context menus, Export JSON and validation errors. Import JSON reads and validates a selected file; Export JSON downloads the current valid document. Successful reloads save a browser-local copy for restart. Invalid JSON, schema, regex, capture declarations or templates keep the previous valid snapshot and show a field-specific error. Reloads are transactional, including worker compilation; stale overlapping reload requests cannot overwrite newer ones. Even after a failed reload, the latest current-session server choice is applied against the retained valid snapshot; resets and global overrides still take precedence. The editor draft is not saved until a successful reload. Browser storage failures are reported. A configuration may have zero profiles; if the merged registry is empty, the feature is disabled until valid profiles are loaded.
 
@@ -57,23 +57,11 @@ The worker compiles each configured rule once per valid configuration revision. 
 
 ## Server selection and session boundaries
 
-After detecting the webclient and checking the logged-in player's permissions, the game may send exactly one known profile ID:
-
-```text
-#$# SDWC%%CONTEXT-PROFILE%%"player"
-#$# SDWC%%CONTEXT-PROFILE%%"gm"
-#$# SDWC%%CONTEXT-PROFILE%%"programmer"
-```
-
-Send only the line appropriate to the logged-in user. For MOO `notify()` examples and login/role checks, see [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
+After detecting the webclient and checking the logged-in player's role, send the MCP context-profile package's `select` message with a known ID such as `player`, `gm`, or `programmer`. See [Server integration](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
 
 No profile object, regex, template, action list or URL is accepted. Invalid/unknown IDs clear the previous server override and use Options selection. There is no automatic command response to profile selection. Configure additional role profiles in client JSON before sending their IDs.
 
-The server ID is memory-only. Connection replacement, transport disconnect/reconnect and failed reconnect reset it; queued old-connection data cannot reactivate it. For same-connection logout/character changes, the game must send this marker before the next profile selection:
-
-```text
-#$# SDWC%%CONTEXT-RESET
-```
+The server ID is memory-only. Connection replacement, transport disconnect/reconnect and failed reconnect reset it; queued old-connection data cannot reactivate it. For same-connection logout/character changes, send the package’s `reset` message before the next profile selection.
 
 Resend the appropriate known ID after login or permission changes, including a player profile when leaving a staff role. The client does not guess identity transitions from prose. Native wrappers can call `DomeBridge.onSessionChange` with `connected`, `disconnected`, `logout` or `character-changed`. Existing Clear Buffer resets output parsing but does not discard the current profile. Global override settings survive session resets.
 

@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 import { logger, SOCKET_STATE_ENUM } from "../../core/constants.js";
 import { store } from "../../core/store.js";
+import { renderMcpStatus } from "../options/page/mcp-status.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -28,14 +29,24 @@ export function setupSocket({
 } = {}) {
   client.resetOutputStream?.();
   client.contextMenus?.resetSession();
+  renderMcpStatus(doc);
   const previousSocket = client.socket;
   client.socket = undefined;
   previousSocket?.disconnect?.();
   let sessionActive = false;
   let sessionGeneration = 0;
+  const updateBrowserSupport = (available) => {
+    ioSocket.domeBrowser = available;
+    if (client.ideWindow && !client.ideWindow.closed) {
+      client.ideWindow.postMessage({ type: "ide-browser-support" }, win.location.origin);
+    }
+  };
   const endSession = () => {
     sessionActive = false;
+    ioSocket.domeGame = null;
+    updateBrowserSupport(false);
     sessionGeneration++;
+    renderMcpStatus(doc);
   };
   const onDisconnectedHandler = function() {
     if (client.socket !== ioSocket) return;
@@ -72,9 +83,10 @@ export function setupSocket({
   };
 
   let initialCommand = false;
-  const onConnectedHandler = async function() {
+  const onConnectedHandler = async function(_date, route) {
     if (client.socket !== ioSocket || sessionActive) return;
     sessionActive = true;
+    ioSocket.domeGame = typeof route === "string" ? JSON.stringify([endpoint, route]) : null;
     const generation = ++sessionGeneration;
     const ownsSession = () => client.socket === ioSocket && generation === sessionGeneration;
     client.contextMenus?.resetSession();
@@ -132,7 +144,8 @@ export function setupSocket({
     socketQuery.transport_mode = "tls";
   }
 
-  const ioSocket = ioClient("https:" == doc.location.protocol ? socketUrlSSLValue : socketUrlValue, {
+  const endpoint = "https:" == doc.location.protocol ? socketUrlSSLValue : socketUrlValue;
+  const ioSocket = ioClient(endpoint, {
     "sync disconnect on unload": true, // send 'disconnect' event when the page is left
     query: socketQuery
   });
@@ -154,6 +167,34 @@ export function setupSocket({
   });
   ioSocket.on("data", (part) => {
     if (client.socket === ioSocket && sessionActive) client.parseSocketData?.(part);
+  });
+  ioSocket.on("mcp-status", (status) => {
+    if (client.socket !== ioSocket || !sessionActive) return;
+    updateBrowserSupport(Boolean(status?.complete && status.packages?.some(entry =>
+      entry.name === "dns-org-dome-client-verb-prop-browser" && entry.negotiatedVersion)));
+    renderMcpStatus(doc, status);
+  });
+  ioSocket.on("mcp-editor", ({ id, name, type, content, target, ticket }) => {
+    const generation = sessionGeneration;
+    const open = () => {
+      if (client.socket !== ioSocket || !sessionActive || generation !== sessionGeneration) return;
+      try {
+        const tabKey = target
+          ? JSON.stringify([ioSocket.domeGame ?? [endpoint, queryHost.toLowerCase(), queryPort, socketQuery.transport_mode], target.toLowerCase()])
+          : id;
+        client.openIDE?.({
+          name: `mcp:${tabKey}`,
+          editorName: name,
+          buffer: content,
+          mcpEdit: { id, type, target, game: ioSocket.domeGame, ...(ticket ? { ticket } : {}) }
+        });
+      } catch (error) {
+        log.warn("Could not open the Simple Edit tab", error);
+        client.health?.showStatus("Allow pop-ups for this site and try editing again.");
+      }
+    };
+    if (client.outputWindows) client.outputWindows.inputQueue.task(open);
+    else open();
   });
   ioSocket.on("error", (e) => {
     if (client.socket !== ioSocket) return;

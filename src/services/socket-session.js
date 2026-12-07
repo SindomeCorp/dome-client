@@ -1,3 +1,5 @@
+import { getMudDataFlow } from "./socket-data-flow.js";
+
 export function bindSocketSession({
   socket,
   moo,
@@ -7,9 +9,11 @@ export function bindSocketSession({
   logUser,
   logError
 }) {
+  const { mcp } = getMudDataFlow({ moo, socket });
   const writeAsync = data => new Promise(resolve => moo.write(data, "utf8", resolve));
 
   const onUpstreamEnd = () => {
+    mcp.reset();
     logger.debug("moo connection sent end");
     if (socket.isActive) {
       logger.debug("socket is active, sending disconnect and marking inactive");
@@ -45,6 +49,7 @@ export function bindSocketSession({
   });
 
   socket.on("disconnect", function(data) {
+    mcp.reset();
     logUser(socket, "BYE");
     if (!socket.isActive) return;
     socket.isActive = false;
@@ -64,7 +69,26 @@ export function bindSocketSession({
     }
   });
 
-  socket.on("input", async function(command) {
+  socket.on("mcp-save", (id, content, note, acknowledge) => {
+    if (typeof note === "function") [note, acknowledge] = [null, note];
+    if (typeof acknowledge !== "function") return;
+    if (!socket.isActive) return acknowledge("unavailable");
+    try {
+      mcp.save(id, content, note, (result, nextTicket) =>
+        acknowledge(socket.isActive ? result : "unconfirmed", nextTicket));
+    } catch (error) {
+      logError(socket, error);
+      acknowledge("unavailable");
+    }
+  });
+
+  socket.on("mcp-renew", (id, ticket, acknowledge) => {
+    if (typeof acknowledge !== "function") return;
+    if (!socket.isActive) return acknowledge("unavailable");
+    mcp.renewEdit(id, ticket, result => acknowledge(socket.isActive ? result : "unavailable"));
+  });
+
+  socket.on("input", async function(command, reply) {
     if (!socket.isActive) return;
     if (command == null) {
       socket.emit("error", new Error("no input"));
@@ -74,7 +98,12 @@ export function bindSocketSession({
     try {
       const quitting = /^@quit(\r\n)?$/.test(command);
       if (quitting) moo.socketQuit = true;
-      await writeAsync(command + "\r\n");
+      const wireCommand = mcp.quoteInput(command, typeof reply === "function" ? reply : undefined);
+      if (wireCommand === null) {
+        if (typeof reply === "function") reply("Browser request unavailable.");
+        return;
+      }
+      await writeAsync(wireCommand + "\r\n");
       if (!socket.isActive) return;
       if (quitting) {
         socket.isActive = false;

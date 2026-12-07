@@ -248,8 +248,9 @@ async function renderEditorIde(t, attributes = {}) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.__editorIdeAceEditors = [];
   const emit = t.mock.fn();
-  globalThis.__editorIdeSocket = { emit };
+  globalThis.__editorIdeSocket = { emit, domeBrowser: true, connected: true, timeout: () => ({ emit: (event, message) => emit(event, message) }) };
   const { window, cleanup } = setupEditorDom(attributes);
+  window.opener = { postMessage() {} };
   const moduleUrl = await buildEditorIdeBundle(t);
   const { default: EditorIDE } = await import(moduleUrl);
   const rootElement = window.document.getElementById("root");
@@ -679,6 +680,179 @@ test("EditorIDE prompts for VMS notes before saving program tabs when enabled", 
   ]);
 });
 
+test("Simple Edit only sends on explicit Save and leaves the draft unconfirmed", async (t) => {
+  const { window, emit } = await renderEditorIde(t, { "data-ide-vms-note-enabled": "true" });
+  window.opener = window;
+  const send = t.mock.fn();
+  Object.assign(globalThis.__editorIdeSocket, { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: send }) });
+  await openTab(window, {
+    name: "mcp:fixture",
+    editorName: "Fixture verb",
+    buffer: "return 41;",
+    mcpEdit: { game: "fixture-game", id: "fixture", type: "moo-code" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  assert.equal(editor.session.mode, "ace/mode/moo");
+  await act(async () => editor.setTestValue("return );"));
+  assert.equal(send.mock.callCount(), 0);
+
+  await click(window, getButtonByText(window, "Save"));
+  const [event, id, body, acknowledge] = send.mock.calls[0].arguments;
+  assert.deepEqual([event, id, body], ["mcp-save", "fixture", "return );"]);
+  const status = window.document.querySelector("[role=status]");
+  assert.equal(status.textContent, "Sending to game…");
+  assert.equal(status.previousElementSibling.textContent, "Normal Editing | Fixture verb");
+  await act(async () => acknowledge(null, "sent"));
+  assert.equal(status.textContent, "Sent to game. Check game output for the result.");
+  assert.match(window.document.body.textContent, /Unsaved/);
+  assert.equal(emit.mock.callCount(), 0);
+  assert.doesNotMatch(window.document.body.textContent, /VMS Save Note/);
+
+  globalThis.__editorIdeSocket.connected = false;
+  await click(window, getButtonByText(window, "Save"));
+  assert.match(window.document.querySelector("[role=status]").textContent, /Edit session unavailable/);
+  assert.equal(editor.getValue(), "return );");
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test("the verb pilot reuses the VMS shortcut and only marks the submitted revision clean", async (t) => {
+  const { window, emit } = await renderEditorIde(t, {
+    "data-editor-parser": "moo",
+    "data-ide-vms-note-enabled": "true"
+  });
+  window.opener = window;
+  const send = t.mock.fn();
+  Object.assign(globalThis.__editorIdeSocket, { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: send }) });
+  await openTab(window, {
+    name: "mcp:pilot",
+    editorName: "Pilot verb",
+    buffer: "return 41;",
+    mcpEdit: { game: "fixture-game", id: "pilot", type: "moo-code", target: "#12:probe any none none" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await keydown(window, "s", { ctrlKey: true });
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  assert.ok(input);
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Update pilot fixture." } });
+  });
+  assert.equal(send.mock.callCount(), 0);
+  await click(window, getButtonByText(window, "Submit"));
+  const [event, id, body, note, acknowledge] = send.mock.calls[0].arguments;
+  assert.deepEqual([event, id, body, note], ["mcp-save", "pilot", "return 42;", "Update pilot fixture."]);
+  await act(async () => editor.setTestValue("return 43;"));
+  await act(async () => acknowledge(null, "saved"));
+  assert.match(window.document.body.textContent, /Unsaved/);
+  assert.equal(editor.getValue(), "return 43;");
+  await act(async () => editor.setTestValue("return 42;"));
+  assert.match(window.document.body.textContent, /Saved/);
+  assert.equal(emit.mock.callCount(), 0);
+});
+
+test("reopening an MCP verb refreshes its save reference and keeps the existing draft", async (t) => {
+  const { window } = await renderEditorIde(t);
+  window.opener = window;
+  const sendFirst = t.mock.fn();
+  const sendSecond = t.mock.fn();
+  globalThis.__editorIdeSocket = { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: sendFirst }) };
+  const openVerb = (id, buffer) => openTab(window, {
+    name: "mcp:game:verb",
+    editorName: "Reconnect fixture",
+    buffer,
+    mcpEdit: { game: "fixture-game", id, type: "moo-code", target: "#12:probe this none this" }
+  });
+  await openVerb("old-connection", "return 41;");
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await click(window, getButtonByText(window, "Save"));
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Verify the reconnect draft." } });
+  });
+  await click(window, getButtonByText(window, "Submit"));
+  const [event, oldReference, draft, note, acknowledgeOld] = sendFirst.mock.calls[0].arguments;
+  assert.deepEqual([event, oldReference, draft, note], ["mcp-save", "old-connection", "return 42;", "Verify the reconnect draft."]);
+
+  globalThis.__editorIdeSocket = { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: sendSecond }) };
+  await openVerb("new-connection", "return 41;");
+  assert.deepEqual(getTabs(window), ["Object Browser", "Reconnect fixture"]);
+  assert.deepEqual(globalThis.__editorIdeAceEditors, [editor]);
+  assert.equal(editor.getValue(), "return 42;");
+  await act(async () => acknowledgeOld(null, "saved"));
+  assert.match(window.document.body.textContent, /Unsaved/);
+
+  await click(window, getButtonByText(window, "Save"));
+  const [, newReference, newDraft, newNote, acknowledgeNew] = sendSecond.mock.calls[0].arguments;
+  assert.deepEqual([newReference, newDraft, newNote], ["new-connection", "return 42;", note]);
+  await act(async () => acknowledgeNew(null, "saved"));
+  assert.match(window.document.body.textContent, /Saved/);
+
+  await openVerb("clean-refresh", "return 50;");
+  assert.equal(editor.getValue(), "return 50;");
+  assert.match(window.document.body.textContent, /Saved/);
+  await act(async () => editor.setTestValue("return 43;"));
+  await openVerb("changed-source", "return 44;");
+  assert.equal(editor.getValue(), "return 43;");
+  assert.match(window.document.querySelector("[role=status]").textContent, /game's copy changed/);
+  const confirm = t.mock.method(window, "confirm", () => false);
+  await click(window, getButtonByText(window, "Save"));
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(sendSecond.mock.callCount(), 1);
+});
+
+test("the IDE renews an expired save once and leaves an uncertain save alone", async (t) => {
+  const { window } = await renderEditorIde(t);
+  const first = t.mock.fn();
+  const next = t.mock.fn();
+  const originalSocket = { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: first }) };
+  const currentSocket = { domeGame: "fixture-game", connected: true, timeout: () => ({ emit: next }) };
+  globalThis.__editorIdeSocket = originalSocket;
+  window.opener = { getDomeIdeSocket: () => currentSocket };
+  await openTab(window, {
+    editorName: "Renewal fixture",
+    buffer: "return 41;",
+    mcpEdit: { game: "fixture-game", id: "fixture", type: "moo-code", target: "#12:probe this none this", ticket: "signed-ticket" }
+  });
+  const [editor] = globalThis.__editorIdeAceEditors;
+  await act(async () => editor.setTestValue("return 42;"));
+  await click(window, getButtonByText(window, "Save"));
+  const input = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  await act(async () => {
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+    input[propsKey].onChange({ target: { value: "Use a fresh reference." } });
+  });
+  await click(window, getButtonByText(window, "Submit"));
+  assert.equal(first.mock.calls[0].arguments[0], "mcp-save");
+  assert.equal(next.mock.callCount(), 0);
+  await act(async () => first.mock.calls[0].arguments.at(-1)(new Error("timed out")));
+  assert.equal(next.mock.callCount(), 0);
+
+  await click(window, getButtonByText(window, "Save"));
+  await act(async () => first.mock.calls[1].arguments.at(-1)(null, "expired"));
+  assert.deepEqual(next.mock.calls[0].arguments.slice(0, -1), ["mcp-renew", "fixture", "signed-ticket"]);
+  await act(async () => next.mock.calls[0].arguments.at(-1)(null, "renewed"));
+  assert.deepEqual(next.mock.calls[1].arguments.slice(0, -1), ["mcp-save", "fixture", "return 42;", "Use a fresh reference."]);
+  await act(async () => next.mock.calls[1].arguments.at(-1)(null, "unavailable"));
+  assert.equal(next.mock.callCount(), 2);
+  // A game switch while the renewal is in flight must also cancel the retry.
+  await click(window, getButtonByText(window, "Save"));
+  await act(async () => first.mock.calls.at(-1).arguments.at(-1)(null, "expired"));
+  assert.equal(next.mock.calls.at(-1).arguments[0], "mcp-renew");
+  const beforeSwitch = next.mock.callCount();
+  currentSocket.domeGame = "different-game";
+  await act(async () => next.mock.calls.at(-1).arguments.at(-1)(null, "renewed"));
+  assert.equal(next.mock.callCount(), beforeSwitch);
+  const originalAttempts = first.mock.callCount();
+  await click(window, getButtonByText(window, "Save"));
+  assert.equal(first.mock.callCount(), originalAttempts);
+  assert.equal(next.mock.callCount(), beforeSwitch);
+  assert.equal(editor.getValue(), "return 42;");
+  assert.match(window.document.body.textContent, /Unsaved/);
+});
+
 test("EditorIDE toolbar switches between horizontal and vertical tabs", async (t) => {
   const { window } = await renderEditorIde(t);
   const horizontal = window.document.querySelector("button[aria-label='Horizontal tabs (top)']");
@@ -919,4 +1093,30 @@ test("EditorIDE disables Ctrl/Cmd-click reference navigation when configured", a
     });
   });
   assert.equal(emit.mock.calls.length, 0);
+});
+
+test("browser requests surface list and hover failures and disable browsing on disconnect", async (t) => {
+  const { window } = await renderEditorIde(t);
+  const socket = globalThis.__editorIdeSocket;
+  let reply;
+  socket.timeout = () => ({ emit: (_event, _command, callback) => { reply = callback; } });
+  await openTab(window, { editorName: "Look", uploadCommand: "@program #12:look", buffer: "return this:foo();" });
+  const load = getButtonByText(window, "Load Verbs");
+  assert.equal(load.disabled, false);
+  await click(window, load);
+  await act(async () => reply(new Error("timeout")));
+  assert.match(window.document.body.textContent, /timed out/);
+  await act(async () => {
+    globalThis.__editorIdeAceEditors[0].emitEditorEvent("mousemove", {
+      getDocumentPosition: () => ({ row: 0, column: 13 }),
+      domEvent: { clientX: 10, clientY: 20 }
+    });
+  });
+  await act(async () => reply(null, "Object or member unavailable."));
+  assert.match(window.document.querySelector(".sdwc-hover-overlay").textContent, /unavailable/);
+  socket.connected = false;
+  socket.domeBrowser = false;
+  await postIdeMessage(window, { type: "ide-browser-support" });
+  assert.equal(load.disabled, true);
+  assert.equal(window.document.querySelector(".sdwc-hover-overlay"), null);
 });

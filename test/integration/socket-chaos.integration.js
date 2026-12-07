@@ -93,7 +93,7 @@ test("integration: socket chaos lifecycle preserves quit/disconnect invariants",
       () => moo.emit("end"),
       () => moo.emit("error", new Error("chaos moo error")),
       () => moo.emit("data", Buffer.from("chaos line\r\n")),
-      () => moo.emit("data", Buffer.from("#$# dome-client-user"))
+      () => moo.emit("data", Buffer.from("#$# dome-client-user\r\n"))
     ];
 
     for (let step = 0; step < 40; step += 1) {

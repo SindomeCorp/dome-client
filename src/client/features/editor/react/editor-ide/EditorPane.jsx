@@ -61,7 +61,7 @@ function EditableDocument({
         </div>
       )}
       <div
-        ref={(node) => setEditorRef(tab.id, node, tab.content, tab.command, tab.commandTarget, tab.contextScratch === true)}
+        ref={(node) => setEditorRef(tab.id, node, tab.content, tab.command, tab.commandTarget, tab.contextScratch === true, tab.mcpEdit?.type, tab.mcpEdit?.id)}
         className="w-full flex-1"
       />
     </div>

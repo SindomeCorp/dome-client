@@ -26,7 +26,7 @@ For a personal profile, use a new profile ID and prefix your rule IDs to avoid a
 2. Use **Export JSON** to back up your current local document before replacing it.
 3. Either paste a complete document into **Context menu JSON** and click **Reload context menus**, or select a `.json` file using **Import JSON**. Import automatically validates and loads the selected file.
 4. If validation fails, read the error in Advanced. The previous valid configuration remains active; the invalid draft is not saved.
-5. Switch to **Basic**, check **Override server context menu selection**, and select your new profile from **Override profile**.
+5. Switch to **Basic**, check **Choose a profile manually**, and select your new profile from **Profile**.
 6. Check the bold active-profile label. For this example it should say **Active Profile: My Tools (Override)**.
 
 A successful reload saves a browser-local copy for future connections on this client origin. Storage errors are reported; if storage is blocked, changes may be session-only. External file edits are not watched: import the file again, or paste the changes and reload. An ordinary browser page cannot reread an arbitrary path on your computer. Export downloads the current valid **local document**, not all the shipped profile files.
@@ -265,7 +265,7 @@ To remove local overrides and use only the registered files, first export a back
 
 This clears local customizations; it does **not** disable the shipped profiles while their files are available. If the merged registry has no profiles, custom menus are disabled and ordinary browser menus remain. A failed reload retains the previous valid registry instead of partially replacing it.
 
-After detecting the webclient and checking permissions, the game may select an already known ID, for example `#$# SDWC%%CONTEXT-PROFILE%%"programmer"`. It must not send JSON bodies, regexes, templates, paths or URLs. `#$# SDWC%%CONTEXT-RESET` clears the session choice at same-connection logout/character changes. See [Server integration and MOO notify examples](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile) for login, role selection and session reset details.
+After identifying the client, the game can select a configured ID or reset the current choice using the [context-profile MCP package](SDWC-OOB.md#selecting-a-logged-in-users-context-menu-profile).
 
 Effective selection is: enabled valid global override, then recognized current-session server ID, then `player`, then the first registered profile, otherwise disabled. The server ID is not persisted across sessions. Selecting a staff-named profile in local Options does not grant staff permissions.
 

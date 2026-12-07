@@ -36,6 +36,7 @@ test("socket output event handler delegates text and fade events", (t) => {
   const renderer = createRenderer(t);
   const handler = createSocketOutputEventHandler({
     client,
+    origin: "https://game.example",
     logger: createLogger(t),
     renderer
   });
@@ -51,6 +52,7 @@ test("socket output event handler updates editor and autocomplete side effects",
   const client = createClient(t);
   const handler = createSocketOutputEventHandler({
     client,
+    origin: "https://game.example",
     logger: createLogger(t),
     renderer: createRenderer(t),
     setupAutoComplete: () => {}
@@ -79,6 +81,7 @@ test("socket output event handler does not initialize autocomplete when command 
   const setupAutoComplete = t.mock.fn();
   const handler = createSocketOutputEventHandler({
     client,
+    origin: "https://game.example",
     logger: createLogger(t),
     renderer: createRenderer(t),
     setupAutoComplete
@@ -95,6 +98,7 @@ test("socket output event handler forwards SDWC IDE messages", (t) => {
   const client = createClient(t);
   const handler = createSocketOutputEventHandler({
     client,
+    origin: "https://game.example",
     logger: createLogger(t),
     renderer: createRenderer(t)
   });
@@ -109,7 +113,7 @@ test("socket output event handler forwards SDWC IDE messages", (t) => {
 
   assert.deepEqual(client.ideWindow.postMessage.mock.calls[0].arguments, [
     { type: "ide-object-verbs", payload: ["#1", []] },
-    "*"
+    "https://game.example"
   ]);
   assert.deepEqual(client.ideWindow.postMessage.mock.calls[1].arguments, [
     {
@@ -118,6 +122,6 @@ test("socket output event handler forwards SDWC IDE messages", (t) => {
       propertyName: "name",
       payload: { object: "#1", property: "name" }
     },
-    "*"
+    "https://game.example"
   ]);
 });

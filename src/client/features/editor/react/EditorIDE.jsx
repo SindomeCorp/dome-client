@@ -20,7 +20,7 @@ import {
   ideReducer,
   initialIdeState
 } from "./editor-ide/state.js";
-import { emitInput } from "./editor-ide/socketAdapter.js";
+import { browserAvailable, emitInput, saveMcpEdit } from "./editor-ide/socketAdapter.js";
 import { useAceEditors } from "./editor-ide/useAceEditors.js";
 import { useIdeConfig } from "./editor-ide/useIdeConfig.js";
 import { useIdeMessages } from "./editor-ide/useIdeMessages.js";
@@ -131,6 +131,7 @@ export default function EditorIDE() {
     ideVmsNoteEnabled,
     parserBlockSave: editorParserBlockSave,
     revealParserAnnotation,
+    saveMcpEdit,
     tabs
   });
 
@@ -143,6 +144,9 @@ export default function EditorIDE() {
     document.body.classList.add("ide-editor");
     return () => document.body.classList.remove("ide-editor");
   }, []);
+
+  const [canBrowse, setCanBrowse] = useState(browserAvailable);
+  const [browserMessage, setBrowserMessage] = useState("");
 
   const activateTab = (id) => {
     dispatchIde({ type: "activateTab", id });
@@ -178,12 +182,13 @@ export default function EditorIDE() {
       const title = "Temporary Scratch Pad";
       editor = { contextScratch: true, editorName: title, name: "selection-scratch-" + crypto.randomUUID(), uploadCommand: "@scratch " + title, buffer: String(editor.buffer ?? "") };
     }
+    setCanBrowse(browserAvailable());
     setHoverOverlay(null);
     pendingOverlayKey.current = "";
     const plan = buildOpenTabPlan(editor, documents);
     if (plan.type === "activateExisting") {
       dispatchIde({ type: "activateTab", id: plan.id });
-      emitInput(plan.duplicateMessage);
+      if (plan.duplicateMessage) emitInput(plan.duplicateMessage);
       return;
     }
     const shouldOpenObjectBrowser = ideObjectBrowserEnabled && plan.objectBrowser;
@@ -224,7 +229,7 @@ export default function EditorIDE() {
     onLoadVerbs,
     toggleObjectCollapsed,
     togglePropertyCollapsed
-  } = useIdeBrowserCommands({ dispatchIde, emitInput });
+  } = useIdeBrowserCommands({ dispatchIde, emitInput, setBrowserMessage });
 
   const handleVerbOverlayPayload = createOverlayPayloadHandler({
     kind: "verb",
@@ -244,6 +249,11 @@ export default function EditorIDE() {
     applyObjectVerbsPayload,
     handlePropOverlayPayload,
     handleVerbOverlayPayload,
+    refreshBrowserSupport: () => {
+      setCanBrowse(browserAvailable());
+      setHoverOverlay(null);
+      pendingOverlayKey.current = "";
+    },
     setEditorFont
   });
 
@@ -347,6 +357,8 @@ export default function EditorIDE() {
             wordWrap={wordWrap}
           />
 
+          {browserMessage && <p role="status">{browserMessage}</p>}
+
           {/* Tabs & editors */}
           <div className={`flex-1 flex min-h-0 ${orientation === "left" ? "" : "flex-col"}`}>
             <TabStrip
@@ -364,6 +376,7 @@ export default function EditorIDE() {
                   active={active}
                   browserProps={{
                     objectBrowser: {
+                      canBrowse,
                       collapsedObjects,
                       objectGraph,
                       onEditVerb,
@@ -371,6 +384,7 @@ export default function EditorIDE() {
                       onToggleCollapsed: toggleObjectCollapsed
                     },
                     propertyBrowser: {
+                      canBrowse,
                       collapsedProperties,
                       onEditProperty,
                       onLoadProps,
@@ -394,7 +408,7 @@ export default function EditorIDE() {
       </div>
       <HoverOverlay overlay={hoverOverlay} />
       <VmsPromptDialog
-        enabled={ideVmsNoteEnabled}
+        enabled={ideVmsNoteEnabled || vmsPrompt.open}
         inputRef={vmsPromptInputRef}
         onCancel={cancelVmsPrompt}
         onChange={setVmsPromptValue}

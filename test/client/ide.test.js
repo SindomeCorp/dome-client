@@ -7,6 +7,31 @@ import { setupIdeLauncher } from "../../src/client/features/editor/ide.js";
 // ensure clean environment
 const orig = { window: globalThis.window, document: globalThis.document };
 
+test("a reloaded game page asks its existing IDE to accept a fresh MCP edit", () => {
+  const origin = "http://localhost";
+  const messages = [];
+  let receive;
+  const popup = {
+    location: { href: origin + "/editor/ide/", pathname: "/editor/ide/" },
+    postMessage: (message, targetOrigin) => messages.push({ message, targetOrigin }),
+    focus() {},
+    addEventListener() {}
+  };
+  const win = {
+    location: { origin },
+    open: () => popup,
+    addEventListener: (_type, handler) => { receive = handler; }
+  };
+  const client = { socket: { id: "new-socket" } };
+  setupIdeLauncher({ client, win });
+  const editor = { mcpEdit: { id: "new-reference" } };
+  client.openIDE(editor);
+  assert.equal(popup.uploadSocket, client.socket);
+  assert.deepEqual(messages, [{ message: { type: "ide-check-ready" }, targetOrigin: origin }]);
+  receive({ data: { type: "ide-ready" }, source: popup, origin });
+  assert.deepEqual(messages.at(-1), { message: { type: "ide-open-tab", editor }, targetOrigin: origin });
+});
+
 test("openIDE reuses existing window after beforeunload", async (t) => {
   const dome = createClientState();
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
@@ -121,7 +146,7 @@ test("openIDE reuses existing window after beforeunload", async (t) => {
   win.onunload && win.onunload();
 
   // IDE signals readiness and initial tab should open
-  window.dispatchEvent(new window.MessageEvent("message", { data: { type: "ide-ready" }, source: win }));
+  window.dispatchEvent(new window.MessageEvent("message", { data: { type: "ide-ready" }, source: win, origin: window.location.origin }));
   assert.equal(win.messages.length, 1);
   assert.equal(win.messages[0].msg.editor.editorName, "one");
   assert.equal(win.uploadSocket, fakeSocket);

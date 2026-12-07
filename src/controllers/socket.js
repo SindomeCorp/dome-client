@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 import dns from "node:dns";
@@ -164,5 +165,6 @@ export async function connection(socket) {
     });
   });
   socket.isActive = true;
-  socket.emit("connected", new Date().toString());
+  const route = JSON.stringify([gameAddress.host.toLowerCase(), Number(gameAddress.port), gameAddress.useTls]);
+  socket.emit("connected", new Date().toString(), createHash("sha256").update(route).digest("hex"));
 }

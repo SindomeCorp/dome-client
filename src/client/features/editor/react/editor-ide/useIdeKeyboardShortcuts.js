@@ -79,7 +79,7 @@ export function useIdeKeyboardShortcuts({
       } else if (command === "save") {
         event.preventDefault();
         const tab = tabs.find((entry) => entry.id === active);
-        if (tab?.commandTarget && tab.commandTarget !== "none") {
+        if (tab?.mcpEdit || (tab?.commandTarget && tab.commandTarget !== "none")) {
           onSave();
         }
       } else if (command === "close") {

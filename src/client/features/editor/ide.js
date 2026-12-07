@@ -13,6 +13,11 @@ export function setupIdeLauncher({
   let ideWindow = client.ideWindow || null;
   let pendingInitialEditor = null;
   let pendingUploadSocket = null;
+  let readyWindow = null;
+  let pendingMcpEditors = [];
+  win.getDomeIdeSocket = getSocket;
+
+  const postMcpEditor = (editor) => ideWindow.postMessage({ type: "ide-open-tab", editor }, win.location.origin);
 
   const rememberPendingState = (editor) => {
     pendingInitialEditor = editor;
@@ -35,9 +40,18 @@ export function setupIdeLauncher({
   };
 
   client.openIDE = (editor) => {
-    const uploadCommand = editor?.uploadCommand || "";
-    const { command, commandTarget } = parseCommand(uploadCommand);
-    logger.info("IDE editor invoked", editor?.contextScratch ? { contextScratch: true } : { ...editor, uploadCommand, command, commandTarget });
+    if (editor?.mcpEdit && ideWindow && !ideWindow.closed && readyWindow !== ideWindow &&
+      (pendingInitialEditor || pendingMcpEditors.length)) {
+      pendingMcpEditors.push(editor);
+      pendingUploadSocket = getSocket();
+      return;
+    }
+    if (editor?.mcpEdit) logger.info("IDE Simple Edit tab opened");
+    else {
+      const uploadCommand = editor?.uploadCommand || "";
+      const { command, commandTarget } = parseCommand(uploadCommand);
+      logger.info("IDE editor invoked", editor?.contextScratch ? { contextScratch: true } : { ...editor, uploadCommand, command, commandTarget });
+    }
 
     let existing = ideWindow && !ideWindow.closed ? ideWindow : null;
     if (!existing) {
@@ -61,7 +75,17 @@ export function setupIdeLauncher({
           ideWindow.uploadSocket = getSocket();
           pendingInitialEditor = null;
           pendingUploadSocket = null;
-          ideWindow.postMessage({ type: "ide-open-tab", editor }, "*");
+          if (editor?.mcpEdit) {
+            if (readyWindow === ideWindow) {
+              postMcpEditor(editor);
+            } else {
+              // A refreshed game page may rediscover an IDE that is already loaded.
+              pendingMcpEditors.push(editor);
+              ideWindow.postMessage({ type: "ide-check-ready" }, win.location.origin);
+            }
+          } else {
+            ideWindow.postMessage({ type: "ide-open-tab", editor }, win.location.origin);
+          }
           ideWindow.focus();
           client.ideWindow = ideWindow;
         } else if (!href || href === "about:blank" || pathname === "" || pathname === "blank") {
@@ -73,7 +97,9 @@ export function setupIdeLauncher({
     }
 
     if (!reuse) {
-      rememberPendingState(editor);
+      readyWindow = null;
+      pendingMcpEditors = editor?.mcpEdit ? [editor] : [];
+      rememberPendingState(editor?.mcpEdit ? null : editor);
       const theme = client.preferences?.edittheme;
       const editorUrl = theme && theme !== CLIENT_OPTION_BY_PREFERENCE.edittheme.def
         ? `${IDE_WINDOW_URL}?et=${encodeURIComponent(theme)}` : IDE_WINDOW_URL;
@@ -113,12 +139,13 @@ export function setupIdeLauncher({
       else client.buffer?.append(message + "\n");
       return;
     }
-    if (!(event.data && event.data.type === "ide-ready" && event.source === ideWindow)) {
+    if (!(event.data && event.data.type === "ide-ready" && event.source === ideWindow && event.origin === win.location.origin)) {
       return;
     }
     try {
-      if (!ideWindow.uploadSocket && (pendingUploadSocket || getSocket())) {
-        ideWindow.uploadSocket = pendingUploadSocket || getSocket();
+      const uploadSocket = pendingUploadSocket || getSocket();
+      if (uploadSocket && (pendingMcpEditors.length || !ideWindow.uploadSocket)) {
+        ideWindow.uploadSocket = uploadSocket;
       }
     } catch {}
     if (!ideWindow.initialEditor && pendingInitialEditor) {
@@ -127,16 +154,23 @@ export function setupIdeLauncher({
       } catch {}
     }
     if (ideWindow.initialEditor) {
-      ideWindow.postMessage({ type: "ide-open-tab", editor: ideWindow.initialEditor }, "*");
+      ideWindow.postMessage({ type: "ide-open-tab", editor: ideWindow.initialEditor }, win.location.origin);
       delete ideWindow.initialEditor;
     }
+    readyWindow = ideWindow;
+    for (const editor of pendingMcpEditors) postMcpEditor(editor);
+    pendingMcpEditors = [];
     pendingInitialEditor = null;
     pendingUploadSocket = null;
-    ideWindow.addEventListener("unload", () => {
+    const openedWindow = ideWindow;
+    openedWindow.addEventListener("unload", () => {
+      if (ideWindow !== openedWindow) return;
       ideWindow = null;
       client.ideWindow = null;
       pendingInitialEditor = null;
       pendingUploadSocket = null;
+      readyWindow = null;
+      pendingMcpEditors = [];
     }, { once: true });
   });
 }

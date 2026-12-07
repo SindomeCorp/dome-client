@@ -168,18 +168,31 @@
 }
 
 #client-options-overlay .presentation-tabs,
-#client-options-overlay .context-menu-tabs {
+#client-options-overlay .context-menu-tabs,
+#client-options-overlay .protocol-tabs {
   display: flex;
   gap: 4px;
   margin-bottom: 10px;
   border-bottom: 1px solid var(--grayDark, @grayDark);
 }
 #client-options-overlay .presentation-tab,
-#client-options-overlay .context-menu-tab {
+#client-options-overlay .context-menu-tab,
+#client-options-overlay .protocol-tab {
   background: transparent;
   color: inherit;
   border: 1px solid var(--grayDark, @grayDark);
   padding: 6px 10px;
   &.active { background-color: rgba(0, 68, 204, 0.35); }
   &:focus-visible { outline: 2px solid var(--offWhite, @offWhite); }
+}
+
+#mcp-packages {
+  width: 100%;
+  th, td {
+    padding: 6px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--grayDark, @grayDark);
+  }
 }
