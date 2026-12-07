@@ -1,6 +1,6 @@
 <p align="center"><strong>Dome Client</strong> is a modern WebSocket-powered MUD client with a built-in IDE. Designed for MOOs, but it works for any MUD.</p>
 <p align="center">
-  <img src="docs/images/client-connection.png" alt="Dome Client connected to a game" width="80%" />
+  <img src="docs/images/client-connection.png" alt="Dome Client connected to the example Harbor MOO" width="80%" />
 </p>
 <br />
 
@@ -107,6 +107,10 @@ Set `MUD_TLS_ENABLED=true` to expose an optional **Use TLS** connection choice f
 
 ## Output window configuration
 
+Choose **Split** to open a secondary pane. In **Options → Output Windows**, enable **Channels** to send new channel messages to the secondary pane while room descriptions and other game output stay in the main pane.
+
+![Dome Client with room output on the left and Harbor channel chat on the right](docs/images/split-output.png)
+
 Secondary output can also move into a browser pop-out using **Pop Out**, then
 return using **Redock** in either window. See the [Output Windows guide](docs/OUTPUT-WINDOWS.md#pop-out-output)
 for controls, shared history, popup permissions, and native-app limitations.
@@ -179,16 +183,20 @@ Optional IDE integrations can be disabled per deployment when the connected MOO 
 ## Screenshots
 
 ### Client Options
-![Client options panel](docs/images/client-options.png)
+
+![Client Options showing the MCP packages negotiated with the game](docs/images/client-options.png)
 
 ### IDE Editor
-![Built-in IDE editor](docs/images/ide-editor.png)
+
+![The built-in IDE editing a MOO verb opened through MCP Simple Edit](docs/images/ide-editor.png)
 
 ### Xterm256 Color Support
-![Xterm256 color rendering support](docs/images/xterm256-color-support.png)
+
+![The Xterm 256-color palette rendered in the terminal](docs/images/xterm256-color-support.png)
 
 ### Command History Search
-![Command History Search](docs/images/command-history-search.png)
+
+![Command History Search showing recent commands that match look](docs/images/command-history-search.png)
 
 ## Installation
 
