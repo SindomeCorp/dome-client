@@ -29,6 +29,20 @@ export function emitInput(message, onBrowserResult) {
   return true;
 }
 
+export function saveProperty(tab, messages, report) {
+  const socket = currentGameSocket();
+  if (!socket?.connected || socket.domeGame !== tab.propertyGame || !socket.propertySaves) {
+    report("Property editor unavailable. Reopen this property in the original game.", false);
+    return false;
+  }
+  if (!socket.propertySaves.start(tab.command, tab.commandTarget, report)) {
+    report("A property save is in progress. Wait for the result before saving again.", false);
+    return false;
+  }
+  for (const message of messages) socket.emit("input", message);
+  return true;
+}
+
 export function saveMcpEdit(id, content, note, onResult, ticket, game) {
   const send = (socket, done) => {
     if (!game || !socket?.connected || socket.domeGame !== game || currentGameSocket()?.domeGame !== game) return done("unavailable");

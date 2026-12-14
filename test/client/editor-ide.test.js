@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import esbuild from "esbuild";
+import { createPropertySaveTracker } from "../../src/client/features/terminal/property-save.js";
 import setupDom from "../../test-support/setup-dom.js";
 
 const aceStub = `
@@ -356,6 +357,28 @@ test("selection scratchpad respects existing scratch eligibility", async (t) => 
   await postIdeMessage(window, { type: "ide-open-tab", editor: { contextScratch: true, buffer: "not uploaded" } });
   assert.equal(getTabs(window).length, 0);
   assert.equal(emit.mock.callCount(), 0);
+});
+
+test("EditorIDE displays property rejection and waits for a successful retry", async t => {
+  const { window } = await renderEditorIde(t);
+  const propertySaves = createPropertySaveTracker();
+  t.after(() => propertySaves.cancel());
+  Object.assign(globalThis.__editorIdeSocket, { propertySaves, domeGame: "game" });
+  await openTab(window, {
+    editorName: "Inventory", uploadCommand: "@@set #12.items", buffer: "{}", propertyGame: "game"
+  });
+  const editor = globalThis.__editorIdeAceEditors[0];
+  await act(async () => editor.setTestValue("{1,}"));
+  await click(window, getButtonByText(window, "Save"));
+  assert.match(window.document.body.textContent, /Waiting for the game/);
+  await act(async () => propertySaves.observe("[Type lines of input; ...]\nProperty unchanged. Expected a value.\n"));
+  assert.match(window.document.body.textContent, /Expected a value/);
+  assert.match(window.document.body.textContent, /Unsaved/);
+  await act(async () => editor.setTestValue("{1}"));
+  await click(window, getButtonByText(window, "Save"));
+  await act(async () => propertySaves.observe("[Type lines of input; ...]\nProperty #12.items set.\n"));
+  assert.doesNotMatch(window.document.body.textContent, /Unsaved|Waiting for the game/);
+  assert.match(window.document.body.textContent, /Saved/);
 });
 
 test("EditorIDE pins browser tabs and saves an editable program tab", async (t) => {

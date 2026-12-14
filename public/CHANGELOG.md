@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-13
+
+### Fixed
+- The IDE waits for Sindome to confirm property saves and keeps rejected or unconfirmed edits unsaved.
+
 ## 2026-12-07
 
 ### Changed

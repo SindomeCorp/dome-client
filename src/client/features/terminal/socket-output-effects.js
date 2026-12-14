@@ -13,6 +13,10 @@ export function createSocketOutputEventHandler({
 
   const handleEditorContent = (event) => {
     const editor = event.editor;
+    if (!editor.mcpEdit && client.socket?.propertySaves && client.socket.domeGame &&
+        /^(?:@@set|@set-note-string|@set-note-text) #\d+\.[^\s.]+$/.test(editor.uploadCommand)) {
+      editor.propertyGame = client.socket.domeGame;
+    }
     const spawned = client.makeEditor(editor);
     if (spawned) client.spawned[editor.editorName] = spawned;
     if (event.updateEditorList || spawned) {
@@ -80,6 +84,7 @@ export function createSocketOutputEventHandler({
 
   return function handleProtocolEvent(event) {
     if (event.type === "text") {
+      client.socket?.propertySaves?.observe(event.text);
       return renderer.appendOutputSegment(event.text);
     }
     if (event.type === "editor-content") {

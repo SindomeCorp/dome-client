@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { saveProperty } from "./socketAdapter.js";
 import { getSaveMessages } from "./protocol.js";
 
 const EMPTY_VMS_PROMPT_STATE = { open: false, tabId: null, value: "" };
@@ -44,6 +45,11 @@ export function saveTab({
   const val = getEditorValue(tab.id);
   if (typeof val !== "string") return false;
   const messages = getSaveMessages(tab, val, vmsNoteLine);
+  if (tab.propertyGame && !tab.mcpEdit) {
+    return saveProperty(tab, messages, (message, confirmed) => dispatchIde({
+      type: "reportPropertySave", id: tab.id, game: tab.propertyGame, content: val, message, confirmed
+    }));
+  }
   if (!messages.every((message) => emitInput(message))) return false;
   dispatchIde({ type: "markDocumentSaved", id: tab.id, content: val });
   return true;

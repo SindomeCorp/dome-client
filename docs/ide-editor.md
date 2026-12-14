@@ -52,6 +52,14 @@ Save action (`Ctrl/Cmd+S`) behavior:
 2. Send tab buffer as `content + "\n."`
 3. Mark tab clean (`dirty=false`, update `savedContent`)
 
+On connections that negotiate `dns-org-sindome-verbedit`, the IDE waits
+for Sindome's property response to legacy `@@set`, `@set-note-string` and
+`@set-note-text` uploads targeting a numbered object property. It checks
+the input prompt and the property name and object number in the success
+line. Keep terminal reply formats stable. Only one property save can be
+pending because errors carry no target. After 20 seconds without confirmation,
+check the game output before retrying. No extra protocol messages are sent.
+
 Only tabs with a real `commandTarget` are saveable.
 
 When `EDITOR_IDE_PARSER=moo`, the IDE can show local MOO parser diagnostics in
