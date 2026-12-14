@@ -187,7 +187,13 @@ test("Options shows live MCP packages and clears them when the connection change
     assert.deepEqual([...table.tBodies[0].rows].map(row => [...row.cells].map(cell => cell.textContent)), [
       ["example", "1.0–2.0", "Not negotiated"], ["simpleedit", "1.0", "Negotiated 1.0"]
     ]);
+    const extension = { name: "dns-org-sindome-verbedit", minVersion: "1.0", maxVersion: "1.0", negotiatedVersion: "1.0" };
+    first.emit("mcp-status", { ...status, complete: true, packages: [{ ...extension, negotiatedVersion: null }] });
+    assert.ok(!first.propertySaves);
+    first.emit("mcp-status", { ...status, complete: true, packages: [extension] });
+    assert.ok(first.propertySaves);
     first.emit("disconnect");
+    assert.ok(!first.propertySaves);
     assert.equal(summary.textContent, "No MCP detected.");
     assert.equal(table.hidden, true);
     connect(second);

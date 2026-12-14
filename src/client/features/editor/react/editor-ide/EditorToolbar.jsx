@@ -107,7 +107,7 @@ export function EditorToolbar({
 
         <div className="order-last mt-1 w-full min-w-0 text-center text-xs text-ink-muted md:order-none md:mt-0 md:w-auto md:flex-1 md:text-lg">
           <div className="truncate">{editingLabel}</div>
-          {activeTab?.mcpEdit && (
+          {(activeTab?.mcpEdit || activeTab?.propertyGame) && (
             <div role="status" className="mt-0.5 text-xs empty:mt-0">{activeTab.mcpSaveStatus}</div>
           )}
         </div>

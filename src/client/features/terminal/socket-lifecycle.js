@@ -1,3 +1,4 @@
+import { createPropertySaveTracker } from "./property-save.js";
 import { io } from "socket.io-client";
 import { logger, SOCKET_STATE_ENUM } from "../../core/constants.js";
 import { store } from "../../core/store.js";
@@ -32,6 +33,7 @@ export function setupSocket({
   renderMcpStatus(doc);
   const previousSocket = client.socket;
   client.socket = undefined;
+  previousSocket?.propertySaves?.cancel();
   previousSocket?.disconnect?.();
   let sessionActive = false;
   let sessionGeneration = 0;
@@ -43,6 +45,8 @@ export function setupSocket({
   };
   const endSession = () => {
     sessionActive = false;
+    ioSocket.propertySaves?.cancel();
+    ioSocket.propertySaves = null;
     ioSocket.domeGame = null;
     updateBrowserSupport(false);
     sessionGeneration++;
@@ -170,6 +174,10 @@ export function setupSocket({
   });
   ioSocket.on("mcp-status", (status) => {
     if (client.socket !== ioSocket || !sessionActive) return;
+    if (status?.complete && status.packages?.some(entry =>
+      entry.name === "dns-org-sindome-verbedit" && entry.negotiatedVersion)) {
+      ioSocket.propertySaves ??= createPropertySaveTracker();
+    }
     updateBrowserSupport(Boolean(status?.complete && status.packages?.some(entry =>
       entry.name === "dns-org-dome-client-verb-prop-browser" && entry.negotiatedVersion)));
     renderMcpStatus(doc, status);
