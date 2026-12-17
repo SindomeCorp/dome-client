@@ -60,6 +60,23 @@ const loadInputReader = async (t, { ack = true, history = ["look"] } = {}) => {
   return { window, store, testSocket };
 };
 
+test("double-click selection includes the hash on an object number", async (t) => {
+  const { window } = await loadInputReader(t);
+  const input = client.inputReader;
+  input.value = "@show #1243.name 567";
+  for (const [start, end, expected] of [
+    [7, 11, "#1243"],
+    [6, 11, "#1243"],
+    [12, 16, "name"],
+    [17, 20, "567"],
+    [7, 7, ""]
+  ]) {
+    input.setSelectionRange(start, end);
+    input.dispatchEvent(new window.MouseEvent("dblclick"));
+    assert.equal(input.value.slice(input.selectionStart, input.selectionEnd), expected);
+  }
+});
+
 test("up arrow recalls previous command", async (t) => {
   const { window } = await loadInputReader(t);
   const input = client.inputReader;

@@ -53,6 +53,14 @@ export function setupInputReader({
   if ( client.inputReader ) {
     const inputReader = client.inputReader;
 
+    inputReader.addEventListener("dblclick", () => {
+      const { value, selectionStart, selectionEnd } = inputReader;
+      // Extend the browser's word selection only when it selected object digits.
+      if (value.charAt(selectionStart - 1) === "#" && /^\d+$/.test(value.slice(selectionStart, selectionEnd))) {
+        inputReader.setSelectionRange(selectionStart - 1, selectionEnd);
+      }
+    });
+
     wireHistorySearchOverlay({
       document: doc,
       inputReader,
