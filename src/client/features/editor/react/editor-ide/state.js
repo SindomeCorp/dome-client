@@ -126,11 +126,19 @@ export function ideReducer(state, action) {
 function openEditableTab(state, action) {
   const existing = state.documents.find((document) => document.name === action.tab.name);
   if (existing) {
+    if (action.replaceExisting) {
+      return {
+        ...state,
+        active: action.tab.id,
+        documents: state.documents.map((document) => document.id === existing.id ? action.tab : document)
+      };
+    }
     const { mcpEdit, savedContent } = action.tab;
     if (!mcpEdit?.target || !existing.mcpEdit?.target) {
       return { ...state, active: existing.id };
     }
-    const content = existing.dirty ? existing.content : savedContent;
+    // Keep the draft while refreshing the MCP save reference and game baseline.
+    const content = existing.content;
     const dirty = content !== savedContent;
     const mcpSourceChanged = dirty && (existing.mcpSourceChanged || existing.savedContent !== savedContent);
     const refreshed = {

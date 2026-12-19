@@ -44,8 +44,7 @@ import {
 } from "../../src/client/features/editor/react/editor-ide/state.js";
 import {
   buildOpenTabPlan,
-  classifyEditorCommand,
-  DUPLICATE_TAB_MESSAGE
+  classifyEditorCommand
 } from "../../src/client/features/editor/react/editor-ide/openTabPlan.js";
 import {
   saveTab,
@@ -723,11 +722,9 @@ test("editor IDE open-tab planner creates browser effects and duplicate plans", 
     uploadCommand: "@program #12:look",
     buffer: "replacement"
   }, [programPlan.tab], () => 11);
-  assert.deepEqual(duplicatePlan, {
-    duplicateMessage: DUPLICATE_TAB_MESSAGE,
-    id: 7,
-    type: "activateExisting"
-  });
+  assert.equal(duplicatePlan.existing, programPlan.tab);
+  assert.equal(duplicatePlan.tab.id, 11);
+  assert.equal(duplicatePlan.tab.content, "replacement");
 });
 
 test("editor IDE save helpers preserve prompt and emit behavior", () => {

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-18
+
+### Changed
+- Ask whether to replace the contents of an IDE tab when the game reopens it, and report declined replacements through the MOO editor message hook.
+
 ## 2026-12-17
 
 ### Fixed

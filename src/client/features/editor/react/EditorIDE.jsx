@@ -11,7 +11,8 @@ import {
   PROPERTY_BROWSER_TAB
 } from "./editor-ide/tabs.js";
 import {
-  buildOpenTabPlan
+  buildOpenTabPlan,
+  DUPLICATE_TAB_MESSAGE
 } from "./editor-ide/openTabPlan.js";
 import {
   createOverlayPayloadHandler
@@ -186,10 +187,19 @@ export default function EditorIDE() {
     setHoverOverlay(null);
     pendingOverlayKey.current = "";
     const plan = buildOpenTabPlan(editor, documents);
-    if (plan.type === "activateExisting") {
-      dispatchIde({ type: "activateTab", id: plan.id });
-      if (plan.duplicateMessage) emitInput(plan.duplicateMessage);
-      return;
+    let replaceExisting = false;
+    if (plan.existing) {
+      const { id, dirty, title } = plan.existing;
+      const warning = dirty ? "\nUnsaved changes in this tab will be discarded." : "";
+      replaceExisting = window.confirm(`"${title}" is already open in the IDE. Replace its contents with the new data?${warning}`);
+      if (replaceExisting) {
+        if (vmsPrompt.tabId === id) cancelVmsPrompt();
+        destroyEditor(id);
+      } else {
+        if (!editor.mcpEdit || editor.mcpEdit.target) emitInput(DUPLICATE_TAB_MESSAGE);
+        dispatchIde({ type: "openEditableTab", tab: plan.tab });
+        return;
+      }
     }
     const shouldOpenObjectBrowser = ideObjectBrowserEnabled && plan.objectBrowser;
     const shouldOpenPropertyBrowser = idePropertyBrowserEnabled && plan.propertyBrowser;
@@ -201,6 +211,7 @@ export default function EditorIDE() {
       .forEach((effect) => dispatchIde(effect));
     dispatchIde({
       type: "openEditableTab",
+      replaceExisting,
       objectBrowser: shouldOpenObjectBrowser,
       propertyBrowser: shouldOpenPropertyBrowser,
       tab: plan.tab
