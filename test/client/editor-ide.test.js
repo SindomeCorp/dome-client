@@ -512,29 +512,38 @@ test("EditorIDE falls back to text mode for unsupported parser values", async (t
   assert.equal(globalThis.__editorIdeAceEditors[0].session.mode, "ace/mode/text");
 });
 
-test("EditorIDE reuses duplicate tabs without replacing contents", async (t) => {
+test("EditorIDE lets the user keep or replace the contents of a duplicate tab", async (t) => {
   const { window, emit } = await renderEditorIde(t);
+  const confirm = t.mock.method(window, "confirm", () => false);
 
   await openTab(window, {
     editorName: "Look",
     uploadCommand: "@program #12:look",
     buffer: "initial"
   });
-  await postIdeMessage(window, {
-    type: "ide-open-tab",
-    editor: {
-      editorName: "Look",
-      uploadCommand: "@program #12:look",
-      buffer: "replacement"
-    }
+  const [original] = globalThis.__editorIdeAceEditors;
+  await act(async () => original.setTestValue("unsaved draft"));
+  const reopen = () => openTab(window, {
+    editorName: "Look",
+    uploadCommand: "@program #12:look",
+    buffer: "replacement"
   });
+  await reopen();
 
   assert.deepEqual(getTabs(window), ["Object Browser", "Look"]);
-  assert.equal(globalThis.__editorIdeAceEditors[0].getValue(), "initial");
+  assert.equal(original.getValue(), "unsaved draft");
+  assert.match(confirm.mock.calls[0].arguments[0], /already open.*\nUnsaved changes/);
   assert.deepEqual(emit.mock.calls.at(-1).arguments, [
     "input",
     "@@editor-message There was already a tab with that information open so we have switched the view to that. We did not update the contents."
   ]);
+
+  confirm.mock.mockImplementation(() => true);
+  await reopen();
+  assert.deepEqual(getTabs(window), ["Object Browser", "Look"]);
+  assert.equal(original.destroyed, true);
+  assert.equal(globalThis.__editorIdeAceEditors.at(-1).getValue(), "replacement");
+  assert.equal(emit.mock.callCount(), 1);
 });
 
 test("EditorIDE pins the property browser before editable property tabs", async (t) => {
@@ -776,6 +785,7 @@ test("the verb pilot reuses the VMS shortcut and only marks the submitted revisi
 
 test("reopening an MCP verb refreshes its save reference and keeps the existing draft", async (t) => {
   const { window } = await renderEditorIde(t);
+  const confirm = t.mock.method(window, "confirm", () => false);
   window.opener = window;
   const sendFirst = t.mock.fn();
   const sendSecond = t.mock.fn();
@@ -813,16 +823,25 @@ test("reopening an MCP verb refreshes its save reference and keeps the existing 
   await act(async () => acknowledgeNew(null, "saved"));
   assert.match(window.document.body.textContent, /Saved/);
 
+  confirm.mock.mockImplementation(() => true);
   await openVerb("clean-refresh", "return 50;");
-  assert.equal(editor.getValue(), "return 50;");
+  const replacement = globalThis.__editorIdeAceEditors.at(-1);
+  assert.equal(editor.destroyed, true);
+  assert.equal(replacement.getValue(), "return 50;");
   assert.match(window.document.body.textContent, /Saved/);
-  await act(async () => editor.setTestValue("return 43;"));
+  confirm.mock.mockImplementation(() => false);
+  await act(async () => replacement.setTestValue("return 43;"));
   await openVerb("changed-source", "return 44;");
-  assert.equal(editor.getValue(), "return 43;");
+  assert.equal(replacement.getValue(), "return 43;");
   assert.match(window.document.querySelector("[role=status]").textContent, /game's copy changed/);
-  const confirm = t.mock.method(window, "confirm", () => false);
   await click(window, getButtonByText(window, "Save"));
-  assert.equal(confirm.mock.callCount(), 1);
+  const replacementNote = window.document.querySelector("input[aria-label='VMS note prompt input']");
+  await act(async () => {
+    const propsKey = Object.keys(replacementNote).find(key => key.startsWith("__reactProps$"));
+    replacementNote[propsKey].onChange({ target: { value: "Verify the new game baseline." } });
+  });
+  await click(window, getButtonByText(window, "Submit"));
+  assert.match(confirm.mock.calls.at(-1).arguments[0], /Save this draft over the newer version/);
   assert.equal(sendSecond.mock.callCount(), 1);
 });
 

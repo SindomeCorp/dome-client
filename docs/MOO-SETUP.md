@@ -109,7 +109,7 @@ this:notify("Your .scratch property has been updated with the contents of your s
 ## Optional UX Message Hook
 
 ### `@@editor-message <message>`
-- Why: Client uses it for duplicate-tab feedback routed through MOO output.
+- Why: The IDE sends this message when a user declines to replace an open tab's contents.
 - Needed on MOO:
   - Optional support for displaying/echoing editor status messages.
 

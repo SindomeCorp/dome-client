@@ -41,16 +41,9 @@ export function classifyEditorCommand(editor) {
 export function buildOpenTabPlan(editor, documents, idFactory = createEditorTabId) {
   const classification = classifyEditorCommand(editor);
   const existing = documents.find((tab) => tab.name === classification.name);
-  if (existing && !editor.mcpEdit?.target) {
-    return {
-      duplicateMessage: editor.mcpEdit ? null : DUPLICATE_TAB_MESSAGE,
-      id: existing.id,
-      type: "activateExisting"
-    };
-  }
-
   const id = idFactory();
   return {
+    ...(existing ? { existing } : {}),
     browserEffects: getBrowserEffects(classification),
     objectBrowser: classification.isVerbContext,
     propertyBrowser: classification.isPropertyContext,
