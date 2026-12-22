@@ -23,6 +23,11 @@ export function isBrowserTab(tab) {
   return tab?.tabType === TAB_TYPES.objectBrowser || tab?.tabType === TAB_TYPES.propertyBrowser;
 }
 
+export function canSaveTab(tab) {
+  const uploadCommand = tab?.uploadCommand?.trim();
+  return Boolean(tab?.mcpEdit || (uploadCommand && uploadCommand !== "none"));
+}
+
 export function buildTitle(editor) {
   if (editor.editorName) return editor.editorName;
   if (editor.obj && (editor.verb || editor.prop || editor.property)) {

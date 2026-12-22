@@ -316,6 +316,32 @@ async function openTab(window, editor) {
   });
 }
 
+test("EditorIDE submits targetless MOO mail from Save and the save shortcut", async (t) => {
+  const { window, emit } = await renderEditorIde(t);
+  const draft = "To: *Admin\nSubject: Test\n\nMessage body";
+  await openTab(window, { editorName: "MOOMail(Test)", uploadCommand: "@@sendmail", buffer: draft });
+  assert.equal(emit.mock.callCount(), 0);
+  await click(window, getButtonByText(window, "Save"));
+  assert.deepEqual(emit.mock.calls.map((call) => call.arguments), [
+    ["input", "@@sendmail"], ["input", `${draft}\n.`]
+  ]);
+
+  const revisedDraft = `${draft}\nFollow-up`;
+  await act(async () => globalThis.__editorIdeAceEditors[0].setTestValue(revisedDraft));
+  await keydown(window, "s", { ctrlKey: true });
+  assert.deepEqual(emit.mock.calls.slice(2).map((call) => call.arguments), [
+    ["input", "@@sendmail"], ["input", `${revisedDraft}\n.`]
+  ]);
+});
+
+test("EditorIDE keeps tabs without an upload command read-only for saves", async (t) => {
+  const { window, emit } = await renderEditorIde(t);
+  await openTab(window, { editorName: "Read-only", uploadCommand: "none", buffer: "View only" });
+  assert.equal(getButtonByText(window, "Save"), undefined);
+  await keydown(window, "s", { ctrlKey: true });
+  assert.equal(emit.mock.callCount(), 0);
+});
+
 test("selection scratchpads start unsaved, preserve two selections, warn on immediate close and write only on Save", async (t) => {
   const { window, emit } = await renderEditorIde(t);
   window.opener = { postMessage() {} };

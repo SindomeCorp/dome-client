@@ -78,10 +78,7 @@ export function useIdeKeyboardShortcuts({
         event.preventDefault();
       } else if (command === "save") {
         event.preventDefault();
-        const tab = tabs.find((entry) => entry.id === active);
-        if (tab?.mcpEdit || (tab?.commandTarget && tab.commandTarget !== "none")) {
-          onSave();
-        }
+        onSave();
       } else if (command === "close") {
         event.preventDefault();
         if (active !== null) {

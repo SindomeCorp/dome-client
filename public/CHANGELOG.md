@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026-12-21
+
+### Fixed
+- Restore Save in IDE tabs opened by game commands without arguments, including MOO mail drafts opened by `@send`.
+
 ## 2026-12-18
 
 ### Changed
