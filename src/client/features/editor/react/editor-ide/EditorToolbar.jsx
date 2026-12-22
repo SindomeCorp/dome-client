@@ -1,4 +1,5 @@
 import React from "react";
+import { canSaveTab } from "./tabs.js";
 
 export function EditorToolbar({
   active,
@@ -130,7 +131,7 @@ export function EditorToolbar({
             </div>
           )}
 
-          {(activeTab?.mcpEdit || (activeTab?.commandTarget && activeTab.commandTarget !== "none")) && (
+          {canSaveTab(activeTab) && (
             <button
               onClick={onSave}
               className="inline-flex items-center gap-1 md:gap-2 px-1 py-0.5 text-[11px] md:px-4 md:py-2 md:text-base rounded-md bg-brand-600 text-ink-invert hover:bg-brand-500 active:translate-y-[0.5px] transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/50"

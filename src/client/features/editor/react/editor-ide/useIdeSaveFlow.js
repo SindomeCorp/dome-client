@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { saveProperty } from "./socketAdapter.js";
 import { getSaveMessages } from "./protocol.js";
+import { canSaveTab } from "./tabs.js";
 
 const EMPTY_VMS_PROMPT_STATE = { open: false, tabId: null, value: "" };
 
@@ -108,7 +109,7 @@ export function useIdeSaveFlow({
 
   const onSave = () => {
     const tab = tabs.find((t) => t.id === active);
-    if (!tab || (!tab.mcpEdit && (!tab.commandTarget || tab.commandTarget === "none"))) return;
+    if (!canSaveTab(tab)) return;
     if (parserBlockSave && tab.command === "@program") {
       const firstError = getParserAnnotations(tab.id)
         .find((annotation) => annotation?.type === "error");
